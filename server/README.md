@@ -17,7 +17,7 @@ Here are the main steps involved in submitting, processing, and, finally, printi
 
 ## Roles and authentication
 
-Every protected route expects an `Authorization: Bearer <token>` header. The token type decides which route group can be called:
+Every protected route expects an `Authorization: Bearer <token>` header. User and admin routes also accept the [session cookie](#session-cookie), which is what the website uses. The token type decides which route group can be called:
 
 | Role | Route prefix | Token | Where it comes from |
 |---|---|---|---|
@@ -31,12 +31,34 @@ Every protected route expects an `Authorization: Bearer <token>` header. The tok
 - Every response that contains a plain token, invite or join token is sent with `Cache-Control: no-store`, and it is the only time that value is shown.
 - A missing or invalid token gets `401`. A valid session of a non-admin user on `/api/v1/admin` gets `403`. A `500` from the auth middleware means the server couldn't check the token (for example, the database is down): retry later rather than treating the token as revoked.
 
+### Session cookie
+`POST /users/claim` and `POST /users/join` don't return the session token in the body. They answer `204` and set it as a cookie, so the browser keeps it across restarts and page scripts never see it:
+
+```
+Set-Cookie: __Host-bbr_session=bbr_session_…; Path=/; Max-Age=34560000; HttpOnly; Secure; SameSite=Lax
+```
+
+| Attribute | Why |
+|---|---|
+| `Max-Age` (400 days, the most browsers allow) | The cookie survives a browser restart. |
+| `HttpOnly` | Page JavaScript can't read the token, so an XSS bug can't steal it. |
+| `Secure` | Only sent over HTTPS. Browsers and curl treat `localhost` as secure, so local dev works over HTTP. |
+| `SameSite=Lax` | Not sent on cross-site `POST`s, which blocks CSRF. Still sent when someone follows a link to the site. |
+| `__Host-` prefix | The browser rejects the cookie unless it is `Secure`, has `Path=/` and no `Domain`, so a subdomain can't set or overwrite it. |
+
+- On user and admin routes, `Authorization: Bearer` is checked first and the cookie is the fallback. A request that has both uses the header.
+- When a request is authenticated by the cookie, the response sets the cookie again, so its 400 days restart from the last visit. Sessions never expire on the server, so the cookie is the only thing that can run out.
+- When the cookie's session is unknown or revoked, the `401` also clears the cookie (`Max-Age=0`). A `500` leaves it alone, and so does a `401` for a bearer token.
+- Revoking the current session (`DELETE /user/sessions/{id}`) clears the cookie as well.
+- The cookie only works if the website and the API share one origin, with `/api/v1/` routed to the API (see `WEB_DIR` and [DEPLOY.md](../DEPLOY.md)).
+- Each browser profile is its own session: a private window, another browser or cleared site data needs a new invite.
+
 ### Tokens
 
 | Token | Prefix | Issued by | Grants | Lifetime | Used at |
 |---|---|---|---|---|---|
 | Printer | `bbr_printer_` | admin (create printer, `rotate_token`) | act as that printer | until rotated | `Authorization` on `/api/v1/printer/*` |
-| Session | `bbr_session_` | the server, when an invite is claimed or a join token is used to sign up | act as that user; also the whole admin API if the user is an admin | until revoked | `Authorization` on `/api/v1/user/*` (and `/api/v1/admin/*` for admins) |
+| Session | `bbr_session_` | the server, when an invite is claimed or a join token is used to sign up | act as that user; also the whole admin API if the user is an admin | until revoked (the cookie: 400 days after the last visit) | the `__Host-bbr_session` cookie, or `Authorization`, on `/api/v1/user/*` (and `/api/v1/admin/*` for admins) |
 | Invite | `bbr_invite_` | admin (new account, or recovery) or the user themselves (device invite) | **one** new session on **that** account | admin: 2 days, device invite: 15 minutes; single use | `POST /users/claim` |
 | Join | `bbr_join_` | the printer's owner, or the admin | **membership of one printer** for the account that uses it (an existing one, or a new one created at that moment). Never a login to an existing account. | 2 days, single use, revocable | `POST /users/join` (no session) or `POST /user/memberships` (with a session) |
 
@@ -75,10 +97,10 @@ Each link between a user and a printer has a **role**, `member` or `owner`. Both
 | Ownership | `PUT` / `DELETE /admin/printers/{id}/owner` | — | — |
 
 1. **Getting an account.**
-   - *With a join token (normal path):* the person's device sends `POST /users/join {join_token, username, device_name}`. In one transaction, the API checks the name is free on that printer, creates the account as a member of the printer, uses up the token and returns a session token (`201`). An unusable token gets `401`. A taken name gets `409`, and the token remains usable.
-   - *Created by the admin:* `POST /admin/users {username, printer_ids}` returns a `bbr_invite_…` invite, valid 2 days, which the person claims with `POST /users/claim {invite, device_name}`. An unknown, expired or already used invite gets `401`.
+   - *With a join token (normal path):* the person's device sends `POST /users/join {join_token, username, device_name}`. In one transaction, the API checks the name is free on that printer, creates the account as a member of the printer, uses up the token and sets the [session cookie](#session-cookie) (`204`). An unusable token gets `401`. A taken name gets `409`, and the token remains usable.
+   - *Created by the admin:* `POST /admin/users {username, printer_ids}` returns a `bbr_invite_…` invite, valid 2 days, which the person claims with `POST /users/claim {invite, device_name}`; that also sets the session cookie (`204`). An unknown, expired or already used invite gets `401`.
 2. **More devices.** `POST /user/invite` returns an invite for the caller's own account, valid **15 minutes** (meant to be shown as a QR code). Another device claims it with `POST /users/claim`. Existing sessions are kept. The account comes only from the session, never from the request.
-3. **Sessions.** A user has one session per device. `GET /user/sessions` lists them, with `current: true` on the one making the request. `DELETE /user/sessions/{id}` revokes one (`404` for someone else's session); revoking the current one logs out. The admin can list and revoke them too. Each session's `last_used_at` is updated when it authenticates a request, at most once every 5 minutes.
+3. **Sessions.** A user has one session per device. `GET /user/sessions` lists them, with `current: true` on the one making the request. `DELETE /user/sessions/{id}` revokes one (`404` for someone else's session); revoking the current one logs out and clears the session cookie. The admin can list and revoke them too. Each session's `last_used_at` is updated when it authenticates a request, at most once every 5 minutes.
 4. **Joining another printer.** A signed-in user sends `POST /user/memberships {join_token}`. The account becomes a member of the token's printer, and the response is the updated `/me`. A token that can't be used gets `400` (not `401`: the session is fine). Being already on that printer, or a name clash there, gets `409`. In both cases the token remains usable. Whoever uses a token joins **as themselves**; the owner sees who it was (`used_by`) in the token list and can remove them.
 5. **Sending.** A user may only send to the printers they are linked to. Any other printer gets `404 printer not found`, so its existence isn't revealed. `GET /user/printers` lists the allowed ones.
 6. **Leaving or being removed.** The owner removes a member, the admin drops the printer with `PUT /admin/users/{id}/printers`, or the user leaves with `DELETE /user/memberships/{printerID}`. An owner can't leave their own printer (`409`); the admin removes or transfers ownership. On every path:
@@ -231,14 +253,14 @@ alt join token (from the printer's owner or the admin)
 U->>API: POST /api/v1/users/join {join_token, username, device_name}
 API->>DB: find usable token, lock its printer<br/>name free on that printer? (409)
 API->>DB: INSERT users, mark token used,<br/>INSERT user_printers (member), INSERT user_sessions
-API-->>U: 201 {token}
+API-->>U: 204, Set-Cookie: __Host-bbr_session
 else account created by the admin
 A->>API: POST /api/v1/admin/users {username, printer_ids}
 API->>DB: INSERT users (invite_hash, invite_expires_at)<br/>INSERT user_printers
 API-->>A: 201 {user, invite}
 U->>API: POST /api/v1/users/claim {invite, device_name}
 API->>DB: clear invite_hash WHERE not expired<br/>INSERT user_sessions
-API-->>U: 200 {token}
+API-->>U: 204, Set-Cookie: __Host-bbr_session
 end
 opt already has an account: join another printer
 U->>API: POST /api/v1/user/memberships {join_token}
@@ -413,8 +435,8 @@ Printers, users and join tokens are listed newest first.
 | Method | Route | Body | Response |
 |---|---|---|---|
 | `GET` | `/health` | | `200 OK` if the database answers, otherwise `500` |
-| `POST` | `/api/v1/users/claim` | `{"invite", "device_name"}` | `200 {"token"}` |
-| `POST` | `/api/v1/users/join` | `{"join_token", "username", "device_name"}` | `201 {"token"}`: a new account, member of the token's printer |
+| `POST` | `/api/v1/users/claim` | `{"invite", "device_name"}` | `204`, sets the [session cookie](#session-cookie) |
+| `POST` | `/api/v1/users/join` | `{"join_token", "username", "device_name"}` | `204`, sets the session cookie: a new account, member of the token's printer |
 
 ### Admin routes
 All prefixed with `/api/v1/admin`, with the session token of an [admin](#admins). Other users get `403`.
@@ -494,7 +516,7 @@ All prefixed with `/api/v1/user`, with the user's session token.
 | `GET` | `/messages/{id}` | | `200 message`, `404` if it isn't the caller's |
 | `POST` | `/invite` | | `200 {"invite", "expires_at"}`: a 15-minute invite for the caller's own account, to claim on another device |
 | `GET` | `/sessions` | | `200 [session]` with `current`, newest first |
-| `DELETE` | `/sessions/{sessionID}` | | `204`; `404` if it isn't the caller's; revoking the current session logs out |
+| `DELETE` | `/sessions/{sessionID}` | | `204`; `404` if it isn't the caller's; revoking the current session logs out and clears the session cookie |
 | `POST` | `/memberships` | `{"join_token"}` | `200 me`: the caller is now a member of the token's printer |
 | `DELETE` | `/memberships/{printerID}` | | `204`: leave a printer; `409` for the owner; `404` if not a member |
 
@@ -623,14 +645,17 @@ Create a user who may send to Alice, then claim the invite from their device:
 ```shell
 curl -s -X POST localhost:8080/api/v1/admin/users -H 'Authorization: Bearer bbr_session_dev_dave' \
   -H 'Content-Type: application/json' -d '{"name":"Ivan","printer_ids":["11111111-1111-1111-1111-111111111111"]}' | jq
-curl -s -X POST localhost:8080/api/v1/users/claim \
-  -H 'Content-Type: application/json' -d '{"invite":"<invite>","device_name":"Ivan phone"}' | jq
+curl -s -i -c ivan.jar -X POST localhost:8080/api/v1/users/claim \
+  -H 'Content-Type: application/json' -d '{"invite":"<invite>","device_name":"Ivan phone"}'
+curl -s -b ivan.jar -c ivan.jar localhost:8080/api/v1/user/me | jq
 ```
+
+`-c` saves the session cookie in a cookie jar, and `-b` sends it back. The `Set-Cookie` header shown by `-i` also contains the token, if you'd rather use it as `Authorization: Bearer`.
 
 Sign up with Marc's join token, then redeem another one from an existing account (Heidi):
 ```shell
-curl -s -X POST localhost:8080/api/v1/users/join \
-  -H 'Content-Type: application/json' -d '{"join_token":"bbr_join_dev_marc","username":"Judy","device_name":"Judy phone"}' | jq
+curl -s -i -c judy.jar -X POST localhost:8080/api/v1/users/join \
+  -H 'Content-Type: application/json' -d '{"join_token":"bbr_join_dev_marc","username":"Judy","device_name":"Judy phone"}'
 curl -s -X POST localhost:8080/api/v1/user/printers/44444444-4444-4444-4444-444444444444/join_tokens \
   -H 'Authorization: Bearer bbr_session_dev_marc' | jq
 curl -s -X POST localhost:8080/api/v1/user/memberships -H 'Authorization: Bearer bbr_session_dev_heidi' \
@@ -640,8 +665,8 @@ curl -s -X POST localhost:8080/api/v1/user/memberships -H 'Authorization: Bearer
 Add a device to your own account (as Dave), then list your sessions:
 ```shell
 curl -s -X POST localhost:8080/api/v1/user/invite -H 'Authorization: Bearer bbr_session_dev_dave' | jq
-curl -s -X POST localhost:8080/api/v1/users/claim \
-  -H 'Content-Type: application/json' -d '{"invite":"<invite>","device_name":"Dave laptop"}' | jq
+curl -s -i -c dave-laptop.jar -X POST localhost:8080/api/v1/users/claim \
+  -H 'Content-Type: application/json' -d '{"invite":"<invite>","device_name":"Dave laptop"}'
 curl -s localhost:8080/api/v1/user/sessions -H 'Authorization: Bearer bbr_session_dev_dave' | jq
 ```
 

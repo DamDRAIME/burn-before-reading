@@ -163,10 +163,6 @@ type ownSessionResponse struct {
 	Current bool `json:"current"`
 }
 
-type userClaimResponse struct {
-	Token string `json:"token"`
-}
-
 type joinTokenUserResponse struct {
 	ID   uuid.UUID `json:"id"`
 	Name *string   `json:"name"`
@@ -265,8 +261,9 @@ func (h *UsersHandler) claimInvite(w http.ResponseWriter, r *http.Request) {
 		h.handleError(w, err)
 		return
 	}
+	setSessionCookie(w, sessionToken)
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSONResponse(w, http.StatusOK, userClaimResponse{Token: sessionToken})
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *UsersHandler) signupWithJoinToken(w http.ResponseWriter, r *http.Request) {
@@ -284,8 +281,9 @@ func (h *UsersHandler) signupWithJoinToken(w http.ResponseWriter, r *http.Reques
 		h.handleError(w, err)
 		return
 	}
+	setSessionCookie(w, sessionToken)
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSONResponse(w, http.StatusOK, userClaimResponse{Token: sessionToken})
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // -- Admin handlers ----
@@ -526,6 +524,12 @@ func (h *UsersHandler) revokeOwnSession(w http.ResponseWriter, r *http.Request) 
 	if err := h.service.RevokeSession(r.Context(), userID, sessionID); err != nil {
 		h.handleError(w, err)
 		return
+	}
+	currentSessionID, _ := sessionIDFromContext(r.Context())
+	if sessionID == currentSessionID {
+		// As the middleware may have set a refreshed session cookie, remove it before clearing the session.
+		w.Header().Del("Set-Cookie")
+		clearSessionCookie(w)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
