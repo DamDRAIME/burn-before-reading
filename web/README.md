@@ -39,11 +39,13 @@ Links and invites are shown once, with Copy and (where the browser supports it) 
 
 ## Sign-in
 
-- **New users** open the join link a printer's owner sent them (`/join#bbr_join_…`), pick their name and name the device, and get a session token. The admin can also create an account and send an invite (`/join#bbr_invite_…`), which only asks for a device name.
+- **New users** open the join link a printer's owner sent them (`/join#bbr_join_…`), pick their name and name the device, and get a session. The admin can also create an account and send an invite (`/join#bbr_invite_…`), which only asks for a device name.
 - **More devices:** a signed-in user creates a device invite in Settings and opens it on the other device.
 - Codes travel in the URL fragment, so they're never sent to the server in a request line or logged, and the page removes them from the address bar.
 - **Admins** are regular users with `is_admin` set on the server (see the server README). They sign in the same way; `GET /user/me` returns `is_admin`, which shows the **Admin** link in the nav. Signing out is the usual **Sign out** in Settings.
-- The session token is kept in `localStorage` and sent as `Authorization: Bearer`, on user and admin routes alike. A `401` forgets it and shows the sign-in again. A `403` on an admin route (the account was demoted) reloads `/user/me`, so the Admin link goes away. When the server sets the session cookie described in `SCRATCHPAD.md`, the token can stop living in `localStorage`.
+- The session lives in the `__Host-bbr_session` cookie that the server sets on claim and join (see "Session cookie" in the server README). It is `HttpOnly`, so the page never sees the token. The browser sends it on every same-origin request, on user and admin routes alike.
+- On load, the page asks `GET /user/me` to learn whether this device is signed in. A `401`, on load or later, shows the sign-in again; the server also clears the cookie. A `403` on an admin route (the account was demoted) reloads `/user/me`, so the Admin link goes away.
+- Sessions that older versions kept in `localStorage` (`bbr.userToken`) are deleted on load. Those devices need a new invite.
 - For an admin, the receipt on **Write** has an extra line, **AS** `MEMBER` / `ADMIN` (hover either for what it means; the choice is remembered on the device):
   - `MEMBER`: like any user, through `POST /user/messages`. A moderator approves it, and only the admin's own printers are listed.
   - `ADMIN`: through `POST /admin/messages`. It skips moderation and membership, so every printer is listed and it prints right away.
@@ -59,11 +61,13 @@ WEB_DIR=../web go run .
 
 Then open http://localhost:8080. In the devcontainer, `web/` is mounted at `/web` and `WEB_DIR` is already set (rebuild the container once after pulling this change).
 
-With the seed data, open `/join#bbr_join_dev_marc` to sign up with a join link, paste `bbr_invite_dev_grace` on the join form, or put a dev session straight into the browser console. Dave owns the printer "Alice and Dave" and is the seeded admin; use `bbr_session_dev_eve` to see a regular user:
+With the seed data, open `/join#bbr_join_dev_marc` to sign up with a join link, paste `bbr_invite_dev_grace` on the join form, or put a dev session straight into the browser console on `http://localhost:8080`. Dave owns the printer "Alice and Dave" and is the seeded admin; use `bbr_session_dev_eve` to see a regular user:
 
 ```js
-localStorage.setItem('bbr.userToken', 'bbr_session_dev_dave'); location.reload();
+document.cookie = '__Host-bbr_session=bbr_session_dev_dave; Path=/; Secure; SameSite=Lax'; location.reload();
 ```
+
+The first response replaces it with the server's `HttpOnly` cookie.
 
 In production, any reverse proxy works as long as `/api/v1/` reaches the API and everything else serves `web/` (falling back to `index.html` for `/history`, `/admin` and `/join`).
 

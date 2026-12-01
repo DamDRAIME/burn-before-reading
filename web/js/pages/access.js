@@ -2,7 +2,6 @@
 
 import { fill, h, rings } from '../dom.js';
 import { api, ApiError, parseCode } from '../api.js';
-import { auth } from '../auth.js';
 
 const NAME_MAX = 20;
 const DEVICE_MAX = 50;
@@ -97,10 +96,9 @@ function connectPage(ctx, fromHash) {
     if (!deviceName || (parsed.kind === 'join' && !name)) return;
     submit.disabled = true;
     try {
-      const { token } = parsed.kind === 'join'
-        ? await api.join(parsed.code, name, deviceName)
-        : await api.claim(parsed.code, deviceName);
-      auth.setUserToken(token);
+      // Both answer 204 and set the session cookie; /user/me then tells who we are.
+      if (parsed.kind === 'join') await api.join(parsed.code, name, deviceName);
+      else await api.claim(parsed.code, deviceName);
       ctx.navigate('/', { replace: true });
       ctx.signedIn();
     } catch (err) {

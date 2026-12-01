@@ -82,20 +82,27 @@ type isAdminKey struct{}
 func RequireUserToken(auth userAuthenticator, logger *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			token, ok := bearerTokenFromHeader(r)
+			token, fromCookie, ok := userTokenFromRequest(r)
 			if !ok {
 				writeErrorResponse(w, http.StatusUnauthorized, "unauthorized")
 				return
 			}
 			userID, sessionID, isAdmin, err := auth.Authenticate(r.Context(), token)
 			if errors.Is(err, users.ErrInvalidSessionToken) {
+				if fromCookie {
+					clearSessionCookie(w)
+				}
 				writeErrorResponse(w, http.StatusUnauthorized, "unauthorized")
 				return
 			}
 			if err != nil {
 				logger.Error("failed to authenticate user token", "error", err)
+				// We don't clear the session cookie because it could be a temporary server error or database outage.
 				writeErrorResponse(w, http.StatusInternalServerError, "internal server error")
 				return
+			}
+			if fromCookie {
+				setSessionCookie(w, token) // Refresh the session cookie to extend its lifetime
 			}
 			ctx := context.WithValue(r.Context(), userIDKey{}, userID)
 			ctx = context.WithValue(ctx, sessionIDKey{}, sessionID)
@@ -103,6 +110,19 @@ func RequireUserToken(auth userAuthenticator, logger *slog.Logger) func(http.Han
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
+}
+
+// userTokenFromRequest extracts the user token from the request, either from the Authorization header or the session cookie.
+// It returns the token, a boolean indicating if the token is from a cookie, and a boolean indicating if a token was found.
+func userTokenFromRequest(r *http.Request) (string, bool, bool) {
+	if t, ok := bearerTokenFromHeader(r); ok {
+		return t, false, true
+	}
+	c, err := r.Cookie(sessionCookieName)
+	if err != nil || c.Value == "" {
+		return "", false, false
+	}
+	return c.Value, true, true
 }
 
 func userIDFromContext(ctx context.Context) (uuid.UUID, bool) {

@@ -1,5 +1,3 @@
-import { auth } from './auth.js';
-
 const BASE = '/api/v1';
 
 /** The API caps list pages at 10 items. */
@@ -15,7 +13,7 @@ export class ApiError extends Error {
 let unauthorizedHandler = () => {};
 let forbiddenHandler = () => {};
 
-/** Called when a request with the session token gets a 401: the session is gone. */
+/** Called when a user or admin route gets a 401: no session cookie, or the session was revoked. */
 export function onUnauthorized(fn) {
   unauthorizedHandler = fn;
 }
@@ -29,7 +27,10 @@ function capitalize(text) {
   return text ? text[0].toUpperCase() + text.slice(1) : text;
 }
 
-/** `role` is null for public routes, 'user' or 'admin' otherwise; both send the session token. */
+/**
+ * `role` is null for public routes, 'user' or 'admin' otherwise. The session travels in the
+ * HttpOnly cookie (credentials: 'same-origin'); `role` only decides how a 401/403 is handled.
+ */
 async function request(role, method, path, { body, query } = {}) {
   const url = new URL(BASE + path, window.location.origin);
   for (const [key, value] of Object.entries(query ?? {})) {
@@ -37,9 +38,6 @@ async function request(role, method, path, { body, query } = {}) {
   }
 
   const headers = { Accept: 'application/json' };
-  const bearer = role ? auth.userToken() : null;
-  if (role && !bearer) throw new ApiError(401, 'Not signed in.');
-  if (bearer) headers.Authorization = `Bearer ${bearer}`;
   if (body !== undefined) headers['Content-Type'] = 'application/json';
 
   let res;

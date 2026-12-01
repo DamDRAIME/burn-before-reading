@@ -1,7 +1,6 @@
 import { fill, h } from './dom.js';
 import { installDither } from './dither.js';
 import { api, ApiError, onForbidden, onUnauthorized } from './api.js';
-import { auth } from './auth.js';
 import { writePage } from './pages/write.js';
 import { historyPage } from './pages/history.js';
 import { adminPage } from './pages/admin.js';
@@ -10,7 +9,9 @@ import { openSettings } from './pages/settings.js';
 import { closePane } from './pane.js';
 
 const root = document.getElementById('app');
-const state = { me: null };
+// signedOut: /user/me answered 401 (no cookie, or the session was revoked). Kept so a
+// signed-out visitor isn't asked for /me again on every render: only signing in resets it.
+const state = { me: null, signedOut: false };
 let current = null;
 let renderId = 0;
 let renderQueued = false;
@@ -32,8 +33,8 @@ function scheduleRender() {
 
 onUnauthorized(() => {
   closePane();
-  auth.setUserToken(null);
   state.me = null;
+  state.signedOut = true;
   scheduleRender();
 });
 
@@ -60,14 +61,14 @@ window.addEventListener('popstate', () => {
   if (window.location.pathname !== renderedPath) scheduleRender();
 });
 
-/** Loads /user/me when a user token is stored. Returns an error to show, if any. */
+/** Loads /user/me unless already known: the session cookie can't be read from here. Returns an error to show, if any. */
 async function loadSession() {
-  if (!auth.userToken() || state.me) return null;
+  if (state.me || state.signedOut) return null;
   try {
     state.me = await api.me();
     return null;
   } catch (err) {
-    if (err instanceof ApiError && err.status === 401) return null; // token cleared by the 401 handler
+    if (err instanceof ApiError && err.status === 401) return null; // marked signed out by the 401 handler
     return err;
   }
 }
@@ -105,12 +106,13 @@ async function render() {
     navigate,
     signedIn() {
       state.me = null;
+      state.signedOut = false;
       scheduleRender();
     },
     signedOut() {
       closePane();
-      auth.setUserToken(null);
       state.me = null;
+      state.signedOut = true;
       scheduleRender();
     },
     /** The admin page reports how many messages wait for approval: shown in the nav and the tab title. */
