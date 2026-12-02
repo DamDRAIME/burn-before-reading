@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
-	"unicode"
 
 	"github.com/google/uuid"
 
@@ -198,13 +197,7 @@ func (s *Service) MarkAsPrinted(ctx context.Context, id, printerID uuid.UUID) (*
 }
 
 func (s *Service) MarkAsFailed(ctx context.Context, id, printerID uuid.UUID, errorMsg string) (*Message, error) {
-	errorMsg = strings.Map(func(r rune) rune {
-		if r == '\n' || r == '\t' || !unicode.IsControl(r) {
-			return r
-		}
-		return -1 // drop bad characters
-	}, errorMsg)
-	errorMsg = strings.TrimSpace(errorMsg)
+	errorMsg = validate.ErrorText(errorMsg, validate.MaxErrorTextLength)
 	return s.store.MarkAsFailed(ctx, id, printerID, errorMsg)
 }
 
