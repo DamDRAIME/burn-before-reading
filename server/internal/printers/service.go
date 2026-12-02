@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"unicode"
 
 	"github.com/google/uuid"
 
@@ -115,13 +114,7 @@ func (s *Service) GetStats(ctx context.Context, id uuid.UUID) (*PrinterStats, er
 
 func (s *Service) Heartbeat(ctx context.Context, id uuid.UUID, errorMsg *string) error {
 	if errorMsg != nil {
-		cleaned := strings.Map(func(r rune) rune {
-			if r == '\n' || r == '\t' || !unicode.IsControl(r) {
-				return r
-			}
-			return -1 // drop bad characters
-		}, *errorMsg)
-		cleaned = strings.TrimSpace(cleaned)
+		cleaned := validate.ErrorText(*errorMsg, validate.MaxErrorTextLength)
 		if cleaned == "" {
 			errorMsg = nil
 		} else {

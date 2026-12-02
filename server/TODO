@@ -90,7 +90,7 @@
 - [X] Strip control characters (except newline) from content to prevent ESC/POS command injection ...
 - [ ] ... and filter again on the Pi
 - [X] Strip control characters from printer error strings (`failed`, `heartbeat`); a NUL byte made Postgres reject the update (500)
-- [ ] Limit the length of printer error strings (`last_error`, `printers.error`); only the 16 KB body limit applies today
+- [X] Limit the length of printer error strings (`last_error`, `printers.error`); only the 16 KB body limit applies today -> truncated to 250 characters (`validate.ErrorText`), never rejected
 - [ ] Rate limiting per user and per IP
 - [X] Only use middleware.RealIP behind a trusted reverse proxy (X-Forwarded-For is spoofable) -> Relies on CloudFlare to set/overwrite `CF-Connecting-IP` in headers
 - [X] Public GET /messages/{id} leaks sender_ip to anyone with the UUID: use a slimmer public response type (route since replaced by the authenticated GET /user/messages/{id})

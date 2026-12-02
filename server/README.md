@@ -504,6 +504,8 @@ All prefixed with `/api/v1/printer`, with the printer's token.
 | `PATCH` | `/messages/{id}/printed` | | `200 message` (`processed` → `printed`) |
 | `PATCH` | `/messages/{id}/failed` | `{"error"}` | `200 message` (back to `pending`, or `failed` after 3 attempts) |
 
+Printer error strings are never rejected. Control characters other than newline and tab are removed, surrounding whitespace is trimmed, and anything over 250 characters is cut and ends with `…`. A heartbeat `error` that is empty after this cleanup clears the printer's error.
+
 ### User routes
 All prefixed with `/api/v1/user`, with the user's session token.
 
