@@ -1,0 +1,112 @@
+<!doctype html>
+<!-- Receipt: a real till receipt. The sender served you, the message is the item, the total
+     is the number of messages received, and the sender's town is the branch in the footer. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<base href="{{ base }}">
+<link rel="stylesheet" href="base.css">
+<style>
+  body { padding: 36px 28px 44px; font-size: 22px; line-height: 1.5; }
+
+  /* -- Shop header -- */
+  .shop { text-align: center; }
+  .shop__name { margin: 0; font-family: var(--display); font-size: 36px; font-weight: 800; letter-spacing: -0.01em; line-height: 1.1; }
+
+  /* -- Rules: double for sections, dashed inside them -- */
+  .double { height: 8px; margin: 18px 0; border-top: 2px solid #000; border-bottom: 2px solid #000; }
+  .rule { margin: 16px 0; }
+
+  /* -- Rows: label on the left, amount on the right -- */
+  .row { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
+  .row > :last-child { text-align: right; overflow-wrap: anywhere; min-width: 0; }
+  .row--bold { font-weight: 700; }
+
+  /* -- Items -- */
+  .items { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; column-gap: 8px; row-gap: 4px; }
+  .items__head { font-size: 17px; letter-spacing: 0.1em; }
+  .items .amt { text-align: right; }
+  .note { grid-column: 2 / 4; margin: 4px 0 10px; padding-left: 16px; border-left: 4px solid #000; font-size: 25px; font-weight: 700; line-height: 1.5; }
+
+  /* -- Total: bold, a step above the subtotal -- */
+  .total { display: flex; justify-content: space-between; align-items: baseline; font-size: 26px; font-weight: 700; line-height: 1.3; }
+  .total__caption { margin-top: 4px; text-align: right; font-size: 17px; letter-spacing: 0.08em; }
+
+  /* -- Tip -- */
+  .tip__title { font-weight: 700; letter-spacing: 0.12em; }
+  .tip__options { display: flex; gap: 36px; margin-top: 10px; }
+  .tip__option { display: flex; align-items: center; gap: 10px; }
+  .tip__option--free { flex: 1; }
+  .tip__blank { flex: 1; align-self: flex-end; border-bottom: 2px solid #000; transform: translateY(-6px); }
+  .box { width: 24px; height: 24px; border: 3px solid #000; }
+  .sign { display: flex; align-items: flex-end; gap: 12px; margin-top: 30px; }
+  .sign__line { flex: 1; border-bottom: 2px solid #000; transform: translateY(-6px); }
+
+  /* -- Small print -- */
+  .bye { text-align: center; }
+  .bye__thanks { font-weight: 700; letter-spacing: 0.08em; }
+  .bye__small { margin-top: 6px; font-size: 17px; letter-spacing: 0.06em; }
+  .bye__branch { margin-top: 6px; font-size: 15px; font-weight: 700; letter-spacing: 0.12em; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+  {# `date` is "14 NOV 2026 14:02": split it into the date and the time, like a till does. #}
+  {% set when = date.rsplit(' ', 1) %}
+
+  <div class="shop">
+    <h1 class="shop__name">BURN BEFORE READING</h1>
+  </div>
+
+  <div class="double"></div>
+
+  <div class="row"><span>RECEIPT</span><span>#{{ message_id | upper }}</span></div>
+  {% if when | length == 2 %}
+  <div class="row"><span>DATE {{ when[0] }}</span><span>TIME {{ when[1] }}</span></div>
+  {% else %}
+  <div class="row"><span>DATE</span><span>{{ date }}</span></div>
+  {% endif %}
+  <div class="row"><span>SERVED BY</span><span>{{ sender | upper }}</span></div>
+
+  <div class="rule"></div>
+
+  <div class="items">
+    <span class="items__head">QTY</span><span class="items__head">ITEM</span><span class="items__head amt">AMT</span>
+
+    <span>1</span><span>MESSAGE</span><span class="amt">0.00</span>
+    <p class="content note">{{ content }}</p>
+
+    <span>{{ content | wordcount }}</span><span>WORDS</span><span class="amt">0.00</span>
+    <span>{{ content | length }}</span><span>CHARACTERS</span><span class="amt">0.00</span>
+    <span>0</span><span>INK</span><span class="amt">0.00</span>
+  </div>
+
+  <div class="rule"></div>
+
+  <div class="row"><span>SUBTOTAL</span><span>0.00</span></div>
+
+  <div class="double"></div>
+
+  <div class="total"><span>TOTAL</span><span>{{ count }}</span></div>
+  <div class="total__caption">messages received so far</div>
+
+  <div class="double"></div>
+
+  <div class="tip">
+    <div class="tip__title">ADD A REPLY</div>
+    <div class="tip__options">
+      <span class="tip__option"><span class="box"></span>LIKE</span>
+      <span class="tip__option"><span class="box"></span>LOL</span>
+      <span class="tip__option tip__option--free"><span class="box"></span><span class="tip__blank"></span></span>
+    </div>
+    <div class="sign"><span>SIGNATURE</span><span class="sign__line"></span></div>
+  </div>
+
+  <div class="rule"></div>
+
+  <div class="bye">
+    <div class="bye__thanks">*** THANK YOU · WRITE AGAIN ***</div>
+    <div class="bye__small">NO REFUNDS ON WORDS ONCE READ</div>
+    <div class="bye__branch">{{ location | upper }}</div>
+  </div>
+</body>
+</html>

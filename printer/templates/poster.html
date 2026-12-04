@@ -1,0 +1,69 @@
+<!doctype html>
+<!-- Poster: the website's Bauhaus side. The sender as a headline under a dithered sun
+     and rings, and short messages get larger type. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<base href="{{ base }}">
+<link rel="stylesheet" href="base.css">
+<style>
+  body { padding: 0 0 36px; font-family: var(--sans); }
+
+  /* -- Header: the sender, under a sun and rings tucked into the top corners -- */
+  .hero { position: relative; overflow: hidden; padding: 118px 28px 26px; }
+  .sun {
+    position: absolute; top: -50px; right: -30px; width: 180px; height: 180px; border-radius: 50%;
+    background: linear-gradient(#000 50%, #FFF 100%);
+  }
+  .rings { position: absolute; top: -120px; left: -120px; width: 240px; height: 240px; }
+  .rings circle { fill: none; stroke: #000; stroke-width: 2; }
+  .from__label { position: relative; font-size: 15px; font-weight: 600; letter-spacing: 0.24em; }
+  .from__name {
+    position: relative; margin: 6px 0 0; font-family: var(--display); font-weight: 800; font-size: 64px; line-height: 0.95;
+    letter-spacing: -0.045em; overflow-wrap: anywhere;
+  }
+  .from__place { position: relative; margin-top: 12px; font-family: var(--mono); font-size: 20px; letter-spacing: 0.08em; }
+
+  .bar { height: 10px; margin: 0 28px; background: #000; }
+
+  /* -- Message: the shorter it is, the bigger it prints -- */
+  .content { margin: 30px 28px 34px; font-weight: 500; letter-spacing: -0.01em; }
+  .content--lg { font-size: 44px; line-height: 1.15; font-family: var(--display); font-weight: 700; letter-spacing: -0.03em; }
+  .content--md { font-size: 32px; line-height: 1.3; }
+  .content--sm { font-size: 26px; line-height: 1.4; }
+
+  /* -- Footer -- */
+  .foot {
+    display: flex; justify-content: space-between; align-items: center; gap: 16px;
+    margin: 0 28px; padding: 14px 18px; background: #000; color: #FFF;
+    font-family: var(--mono); font-size: 19px; font-weight: 500; letter-spacing: 0.06em;
+  }
+  .brand { margin-top: 18px; text-align: center; font-size: 15px; font-weight: 600; letter-spacing: 0.32em; }
+</style>
+</head>
+<body>
+  {% set length = content | length %}
+  {% set size = 'lg' if length <= 90 else ('md' if length <= 240 else 'sm') %}
+
+  <div class="hero">
+    <div class="sun"></div>
+    <svg class="rings" viewBox="0 0 240 240" aria-hidden="true">
+      <circle cx="120" cy="120" r="30"/><circle cx="120" cy="120" r="55"/>
+      <circle cx="120" cy="120" r="80"/><circle cx="120" cy="120" r="105"/>
+    </svg>
+    <div class="from__label">FROM</div>
+    <h1 class="from__name">{{ sender }}</h1>
+    <div class="from__place">↳ {{ location | upper }}</div>
+  </div>
+
+  <div class="bar"></div>
+
+  <p class="content content--{{ size }}">{{ content }}</p>
+
+  <div class="foot">
+    <span>#{{ message_id | upper }}</span>
+    <span>{{ date }}</span>
+  </div>
+  <div class="brand">BURN BEFORE READING · {{ count }} RECEIVED</div>
+</body>
+</html>
