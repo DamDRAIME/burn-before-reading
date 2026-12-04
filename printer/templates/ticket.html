@@ -1,0 +1,71 @@
+<!doctype html>
+<!-- Ticket: a "now printing" queue ticket. The count is the number being printed,
+     the message sits between two perforations, and the details come last. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<base href="{{ base }}">
+<link rel="stylesheet" href="base.css">
+<style>
+  body { padding: 28px 24px 40px; }
+
+  .ticket { position: relative; border: 4px solid #000; }
+
+  /* -- Top: now printing -- */
+  .top { padding: 26px 24px 28px; text-align: center; }
+  .brand { font-family: var(--display); font-size: 22px; font-weight: 800; letter-spacing: 0.2em; }
+  .serving {
+    display: inline-block; margin-top: 18px; padding: 4px 14px; background: #000; color: #FFF;
+    font-size: 19px; font-weight: 700; letter-spacing: 0.3em;
+  }
+  .count {
+    margin: 10px 0 0; font-family: var(--display); font-weight: 800; font-size: 150px;
+    line-height: 0.9; letter-spacing: -0.06em; font-variant-numeric: tabular-nums;
+  }
+  .count--long { font-size: 120px; }
+  .meta { margin-top: 12px; font-size: 19px; letter-spacing: 0.06em; }
+
+  /* -- Perforation: dashed line with a notch on each edge -- */
+  .perf { position: relative; height: 40px; display: flex; align-items: center; justify-content: center; }
+  .perf .rule { position: absolute; left: 28px; right: 28px; top: 50%; transform: translateY(-50%); }
+  .perf::before, .perf::after {
+    content: ''; position: absolute; top: 50%; width: 48px; height: 48px; margin-top: -24px;
+    border: 4px solid #000; border-radius: 50%; background: #FFF;
+  }
+  .perf::before { left: -28px; clip-path: inset(0 0 0 50%); }
+  .perf::after { right: -28px; clip-path: inset(0 50% 0 0); }
+  .perf__label { position: relative; padding: 0 12px; background: #FFF; font-size: 15px; font-weight: 500; letter-spacing: 0.2em; }
+
+  /* -- Message -- */
+  .content { padding: 18px 28px 22px; font-size: 26px; line-height: 1.55; }
+
+  /* -- Additional details -- */
+  .details { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 14px; margin: 0; padding: 16px 24px 24px; font-size: 19px; line-height: 1.4; }
+  .details dt { letter-spacing: 0.08em; }
+  .details dd { margin: 0; font-weight: 700; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+  <div class="ticket">
+    <div class="top">
+      <div class="brand">BURN BEFORE READING</div>
+      <div class="serving">NOW PRINTING</div>
+      <p class="count{{ ' count--long' if (count | string | length) > 4 }}">{{ count }}</p>
+      <div class="meta">TICKET #{{ message_id | upper }}</div>
+    </div>
+
+    <div class="perf"><div class="rule"></div><span class="perf__label">READ BELOW</span></div>
+
+    <p class="content">{{ content }}</p>
+
+    <div class="perf"><div class="rule"></div><span class="perf__label">ADDITIONAL DETAILS</span></div>
+
+    <dl class="details">
+      <dt>FROM</dt><dd>{{ sender | upper }}</dd>
+      <dt>PLACE</dt><dd>{{ location | upper }}</dd>
+      <dt>DATE</dt><dd>{{ date }}</dd>
+      <dt>ID</dt><dd>{{ message_id | upper }}</dd>
+    </dl>
+  </div>
+</body>
+</html>

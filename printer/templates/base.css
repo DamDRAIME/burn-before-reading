@@ -1,0 +1,39 @@
+/* Shared by every receipt template.
+   The page is rendered by headless Chromium at the printer's dot width, then converted
+   to 1-bit with ordered dithering. So: black on white, and any grey or gradient comes
+   out as a dot pattern, like the dithered shapes on the website. Avoid grey text. */
+
+@font-face { font-family: 'Inter'; src: url('fonts/Inter.ttf') format('truetype'); font-weight: 100 900; }
+@font-face { font-family: 'Inter Tight'; src: url('fonts/InterTight.ttf') format('truetype'); font-weight: 100 900; }
+@font-face { font-family: 'IBM Plex Mono'; src: url('fonts/IBMPlexMono-Regular.ttf') format('truetype'); font-weight: 400; }
+@font-face { font-family: 'IBM Plex Mono'; src: url('fonts/IBMPlexMono-Medium.ttf') format('truetype'); font-weight: 500; }
+@font-face { font-family: 'IBM Plex Mono'; src: url('fonts/IBMPlexMono-Bold.ttf') format('truetype'); font-weight: 700; }
+
+:root {
+  /* Every template is laid out at 576 px (80 mm paper) whatever the paper: the renderer
+     scales the screenshot to the printer's width (x 2/3 for 384 dots, 58 mm paper). */
+  --width: 576px;
+  --sans: 'Inter', sans-serif;
+  --display: 'Inter Tight', 'Inter', sans-serif;
+  --mono: 'IBM Plex Mono', monospace;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body { margin: 0; background: #FFFFFF; color: #000000; }
+
+body {
+  width: var(--width);
+  overflow: hidden;
+  font-family: var(--mono);
+  text-rendering: geometricPrecision;
+}
+
+/* The message itself: keeps the sender's line breaks, never overflows. */
+.content { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Dashed rule with crisp, even dashes (a dashed border varies between engines). */
+.rule {
+  height: 3px; border: 0; margin: 0;
+  background: repeating-linear-gradient(90deg, #000 0 12px, transparent 12px 20px);
+}

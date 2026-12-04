@@ -1,0 +1,51 @@
+<!doctype html>
+<!-- Classic: the receipt from the website's Write page, on real paper. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<base href="{{ base }}">
+<link rel="stylesheet" href="base.css">
+<style>
+  body { padding: 36px 28px 48px; font-size: 22px; line-height: 1.6; }
+
+  .head { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; font-size: 19px; font-weight: 500; letter-spacing: 0.2em; }
+  .head__no { letter-spacing: 0.04em; }
+
+  .rule { margin: 24px 0; }
+
+  .fields { display: grid; grid-template-columns: 104px minmax(0, 1fr); row-gap: 8px; margin: 0; }
+  .fields dt { letter-spacing: 0.06em; }
+  .fields dd { margin: 0; font-weight: 500; overflow-wrap: anywhere; }
+
+  .content { font-size: 27px; line-height: 1.55; }
+
+  .foot { display: flex; justify-content: space-between; align-items: center; gap: 16px; font-size: 19px; letter-spacing: 0.06em; }
+  .stamp { padding: 2px 12px; border: 3px solid #000; font-weight: 700; letter-spacing: 0.12em; }
+</style>
+</head>
+<body>
+  <div class="head">
+    <span>BURN BEFORE READING</span>
+    <span class="head__no">#{{ message_id | upper }}</span>
+  </div>
+
+  <div class="rule"></div>
+
+  <dl class="fields">
+    <dt>FROM</dt><dd>{{ sender | upper }}</dd>
+    <dt>PLACE</dt><dd>{{ location | upper }}</dd>
+    <dt>DATE</dt><dd>{{ date }}</dd>
+  </dl>
+
+  <div class="rule"></div>
+
+  <p class="content">{{ content }}</p>
+
+  <div class="rule"></div>
+
+  <div class="foot">
+    <span class="stamp">PRINTED</span>
+    <span>{{ count }} RECEIVED</span>
+  </div>
+</body>
+</html>
