@@ -38,8 +38,9 @@ connection = "usb"
 # "default" works for most ESC/POS printers. List them with `python -m escpos.cli showcapabilities`.
 profile = "default"
 
-# Characters per line in the default font: 48 for 80 mm paper, 32 for 58 mm paper.
-columns = 48
+# Printable width in dots: 576 for 80 mm paper, 384 for 58 mm paper.
+# The templates are laid out for 576 and scaled to this width (x 2/3 for 384).
+paper_width = 576
 
 # Cut the paper after each message (only if the printer has a cutter).
 cut = true
@@ -65,15 +66,21 @@ device = "/dev/ttyUSB0"
 baudrate = 9600
 
 
-[receipt]
-# Template used to format the receipt.
-template = "default"
+[render]
+# Template used to format the receipt: a file name from templates/, without `.html`
+# ("classic", "dispatch", "poster", "receipt", "receipt-short" or "ticket").
+template = "receipt-short"
 
-# Print the sender's location based on their IP address.
-show_sender_location = true
+# Chromium used to render the templates. Leave it out to use the one installed by
+# `playwright install chromium`, or point it at the system's one:
+# chromium_path = "/usr/bin/chromium"
+
+# Print greys and gradients as dots (dithering), like the website. When false, every grey
+# prints either black or white. On paper narrower than 576 dots it's always false: dithering
+# scaled-down text and rules would print them as broken dots.
+dithering = true
 
 # Print the date and time the message was sent, in this time zone.
-show_date = true
 timezone = "Europe/Brussels"
 date_format = "%d/%m/%Y %H:%M"
 
