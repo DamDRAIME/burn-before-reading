@@ -18,13 +18,10 @@ from __future__ import annotations
 
 import argparse
 import io
-import json
 import logging
-import re
 import subprocess
 import sys
 import tempfile
-from datetime import datetime
 from pathlib import Path
 from typing import Any, Self
 from zoneinfo import ZoneInfo
@@ -36,6 +33,7 @@ from playwright.sync_api import Browser, Playwright, Route, sync_playwright
 from playwright.sync_api import Error as PlaywrightError
 
 from bbr_printer.config import RenderConfig
+from bbr_printer.models import Message
 
 log = logging.getLogger(__name__)
 
@@ -129,7 +127,7 @@ class Renderer:
         if template not in self.templates():
             raise ValueError(f"unknown template {template!r}, expected one of: {', '.join(self.templates())}")
 
-    def render_html(self, message: dict[str, Any], template: str | None = None) -> str:
+    def render_html(self, message: Message, template: str | None = None) -> str:
         """The template filled with the message, before it goes to the browser. Handy for debugging.
 
         template: overrides the configured one (e.g. to preview another).
@@ -143,7 +141,7 @@ class Renderer:
             **context,
         )
 
-    def render(self, message: dict[str, Any], template: str | None = None) -> Image.Image:
+    def render(self, message: Message, template: str | None = None) -> Image.Image:
         """The message as a 1-bit (mode "1") image, as wide as the paper and as tall as it needs.
 
         Always pure black and white, so python-escpos prints it as is (given anything grey,
@@ -191,28 +189,18 @@ class Renderer:
         self.close()
 
 
-def template_context(message: dict[str, Any], tz: ZoneInfo, date_format: str) -> dict[str, Any]:
+def template_context(message: Message, tz: ZoneInfo, date_format: str) -> dict[str, Any]:
     """The variables every template receives, from the claim response."""
-    created_at = parse_timestamp(message["created_at"]).astimezone(tz)
     return {
-        "content": message["content"],
-        "sender": message["sender_name"],
-        # Not in the claim response yet: printed blank until the server sends them.
-        "location": message.get("sender_location") or "",
-        "count": str(message.get("sequence_number") or "").zfill(4),
-        "date": created_at.strftime(date_format).upper(),
+        "content": message.content,
+        "sender": message.sender_name,
+        # Not in the claim response yet: printed blank until the server sends it.
+        "location": message.sender_location or "",
+        "count": str(message.sequence_number).zfill(4),
+        "date": message.created_at.astimezone(tz).strftime(date_format).upper(),
         # Only the first block of the UUID is printed: "3f9a2c1e-…" -> "3f9a2c1e".
-        "message_id": str(message["id"]).split("-")[0],
+        "message_id": str(message.id).split("-")[0],
     }
-
-
-def parse_timestamp(value: str) -> datetime:
-    """Parse an RFC 3339 time from the Go API ("2026-11-14T13:02:05.123456789Z").
-
-    Go sends up to nanoseconds; Python's fromisoformat stops at microseconds, so the extra digits go.
-    """
-    value = re.sub(r"(\.\d{6})\d+", r"\1", value.strip())
-    return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
 def threshold(image: Image.Image, level: int) -> Image.Image:
@@ -283,7 +271,7 @@ def main(argv: list[str] | None = None) -> None:
         timezone=args.timezone,
         chromium_path=args.chromium,
     )
-    message = json.loads(args.message.read_text(encoding="utf-8"))
+    message = Message.model_validate_json(args.message.read_text(encoding="utf-8"))
     with Renderer(config, width=args.width) as renderer:
         image = renderer.render(message)
     image.save(args.out)
