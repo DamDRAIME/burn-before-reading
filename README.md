@@ -8,6 +8,7 @@ Burn Before Reading prints short messages left on a website, almost instantly, o
 
 | Folder | What | Docs |
 |---|---|---|
+| [printer/](printer/) | The printer interface: a Raspberry PI claims, renders, sends instructions to print messages, and sends heartbeats | [printer/README.md](printer/README.md) |
 | [server/](server/) | The Go API: accounts and printers, the message queue, moderation (rules and an LLM classifier), with Postgres | [server/README.md](server/README.md): roles, API reference, database, development |
 | [web/](web/) | The website: write, history, admin. Plain HTML, CSS and JavaScript, served by the API | [web/README.md](web/README.md): pages, moderation, sign-in |
 
