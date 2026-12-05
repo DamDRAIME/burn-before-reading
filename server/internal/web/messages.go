@@ -89,11 +89,23 @@ type messagePublicResponse struct {
 	LastUpdatedAt  time.Time  `json:"last_updated_at"`
 }
 
+type messagePrinterResponse struct {
+	ID             uuid.UUID `json:"id"`
+	SequenceNumber int64     `json:"sequence_number"`
+	SenderName     string    `json:"sender_name"`
+	SenderLocation *string   `json:"sender_location"`
+	Source         string    `json:"source"`
+	PrinterID      uuid.UUID `json:"printer_id"`
+	Content        string    `json:"content"`
+	CreatedAt      time.Time `json:"created_at"`
+}
+
 type messageAdminResponse struct {
 	ID              uuid.UUID             `json:"id"`
 	SequenceNumber  int64                 `json:"sequence_number"`
 	SenderName      string                `json:"sender_name"`
 	SenderIP        *net.IP               `json:"sender_ip"`
+	SenderLocation  *string               `json:"sender_location"`
 	Source          string                `json:"source"`
 	PrinterID       uuid.UUID             `json:"printer_id"`
 	Content         string                `json:"content"`
@@ -159,14 +171,7 @@ func (h *MessagesHandler) submitByAdmin(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	var senderIP net.IP
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		// In case RemoteAddr doesn't have a port (unlikely for HTTP)
-		senderIP = net.ParseIP(r.RemoteAddr)
-	} else {
-		senderIP = net.ParseIP(host)
-	}
+	senderIP := requestIP(r)
 
 	printerID, err := uuid.Parse(req.PrinterID)
 	if err != nil {
@@ -175,11 +180,12 @@ func (h *MessagesHandler) submitByAdmin(w http.ResponseWriter, r *http.Request) 
 	}
 
 	submitParams := messages.SubmitParams{
-		PrinterID: printerID,
-		SenderID:  senderID,
-		SenderIP:  &senderIP,
-		Source:    messages.SourceAdmin,
-		Content:   req.Content,
+		PrinterID:      printerID,
+		SenderID:       senderID,
+		SenderIP:       &senderIP,
+		SenderLocation: ClientLocation(r),
+		Source:         messages.SourceAdmin,
+		Content:        req.Content,
 	}
 
 	msg, err := h.service.Submit(r.Context(), submitParams)
@@ -308,7 +314,7 @@ func (h *MessagesHandler) claimOldest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSONResponse(w, http.StatusOK, toMessagePublicResponse(msg))
+	writeJSONResponse(w, http.StatusOK, toMessagePrinterResponse(msg))
 }
 
 func (h *MessagesHandler) markAsProcessed(w http.ResponseWriter, r *http.Request) {
@@ -328,7 +334,7 @@ func (h *MessagesHandler) markAsProcessed(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	writeJSONResponse(w, http.StatusOK, toMessagePublicResponse(msg))
+	writeJSONResponse(w, http.StatusOK, toMessagePrinterResponse(msg))
 }
 
 func (h *MessagesHandler) markAsPrinted(w http.ResponseWriter, r *http.Request) {
@@ -348,7 +354,7 @@ func (h *MessagesHandler) markAsPrinted(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	writeJSONResponse(w, http.StatusOK, toMessagePublicResponse(msg))
+	writeJSONResponse(w, http.StatusOK, toMessagePrinterResponse(msg))
 }
 
 func (h *MessagesHandler) markAsFailed(w http.ResponseWriter, r *http.Request) {
@@ -376,7 +382,7 @@ func (h *MessagesHandler) markAsFailed(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSONResponse(w, http.StatusOK, toMessagePublicResponse(msg))
+	writeJSONResponse(w, http.StatusOK, toMessagePrinterResponse(msg))
 }
 
 // -- User Handlers ----
@@ -393,14 +399,7 @@ func (h *MessagesHandler) submit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var senderIP net.IP
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		// In case RemoteAddr doesn't have a port (unlikely for HTTP)
-		senderIP = net.ParseIP(r.RemoteAddr)
-	} else {
-		senderIP = net.ParseIP(host)
-	}
+	senderIP := requestIP(r)
 
 	printerID, err := uuid.Parse(req.PrinterID)
 	if err != nil {
@@ -409,11 +408,12 @@ func (h *MessagesHandler) submit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	submitParams := messages.SubmitParams{
-		PrinterID: printerID,
-		SenderID:  senderID,
-		SenderIP:  &senderIP,
-		Source:    messages.SourceWeb,
-		Content:   req.Content,
+		PrinterID:      printerID,
+		SenderID:       senderID,
+		SenderIP:       &senderIP,
+		SenderLocation: ClientLocation(r),
+		Source:         messages.SourceWeb,
+		Content:        req.Content,
 	}
 
 	msg, err := h.service.Submit(r.Context(), submitParams)
@@ -470,12 +470,26 @@ func toMessagePublicResponse(msg *messages.Message) messagePublicResponse {
 	}
 }
 
+func toMessagePrinterResponse(msg *messages.Message) messagePrinterResponse {
+	return messagePrinterResponse{
+		ID:             msg.ID,
+		SequenceNumber: msg.SequenceNumber,
+		SenderName:     msg.SenderName,
+		SenderLocation: msg.SenderLocation,
+		Source:         string(msg.Source),
+		PrinterID:      msg.PrinterID,
+		Content:        msg.Content,
+		CreatedAt:      msg.CreatedAt,
+	}
+}
+
 func toMessageAdminResponse(msg *messages.Message) messageAdminResponse {
 	return messageAdminResponse{
 		ID:              msg.ID,
 		SequenceNumber:  msg.SequenceNumber,
 		SenderName:      msg.SenderName,
 		SenderIP:        msg.SenderIP,
+		SenderLocation:  msg.SenderLocation,
 		Source:          string(msg.Source),
 		PrinterID:       msg.PrinterID,
 		Content:         msg.Content,

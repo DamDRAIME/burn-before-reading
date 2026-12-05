@@ -111,3 +111,4 @@
 - [ ] Add `httptest` tests for `RequirePrinterToken` and `RequireUserToken` with fake authenticators, including the 500 path (not covered by the manual curl tests)
 - [X] `bearerTokenFromHeader` accepts an empty token (`Authorization: Bearer `) and passes `""` to the session lookup; reject it there
 - [X] Fill in the README "Server" section (replaced by the API reference and database diagram)
+- [X] ~~Derive the location of the sender based on it's IP~~ -> Using CloudFlare's Rules to get the location info in the headers
