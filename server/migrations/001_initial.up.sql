@@ -139,6 +139,7 @@ CREATE TABLE messages (
 
     sender_id UUID NOT NULL REFERENCES users(id),
     sender_ip INET NOT NULL,
+    sender_location TEXT,
     source VARCHAR(20) NOT NULL DEFAULT 'web',
 
     printer_id UUID NOT NULL REFERENCES printers(id),

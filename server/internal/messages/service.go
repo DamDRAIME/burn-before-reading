@@ -77,11 +77,12 @@ func NewService(store Store, printers PrinterGetter, access PrinterAccessChecker
 // -- Methods ----
 
 type SubmitParams struct {
-	PrinterID uuid.UUID
-	SenderID  uuid.UUID
-	SenderIP  *net.IP
-	Source    Source
-	Content   string
+	PrinterID      uuid.UUID
+	SenderID       uuid.UUID
+	SenderIP       *net.IP
+	SenderLocation *string
+	Source         Source
+	Content        string
 }
 
 func (s *Service) Submit(ctx context.Context, params SubmitParams) (*Message, error) {
@@ -110,12 +111,13 @@ func (s *Service) Submit(ctx context.Context, params SubmitParams) (*Message, er
 	}
 
 	messageParams := CreateParams{
-		PrinterID: params.PrinterID,
-		SenderID:  params.SenderID,
-		SenderIP:  params.SenderIP,
-		Source:    params.Source,
-		Content:   content,
-		Status:    status,
+		PrinterID:      params.PrinterID,
+		SenderID:       params.SenderID,
+		SenderIP:       params.SenderIP,
+		SenderLocation: params.SenderLocation,
+		Source:         params.Source,
+		Content:        content,
+		Status:         status,
 	}
 
 	msg, err := s.store.Create(ctx, messageParams)

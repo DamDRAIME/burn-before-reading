@@ -48,9 +48,10 @@ type Message struct {
 	ID             uuid.UUID
 	SequenceNumber int64
 
-	SenderName string
-	SenderIP   *net.IP
-	Source     Source
+	SenderName     string
+	SenderIP       *net.IP
+	SenderLocation *string
+	Source         Source
 
 	Content string
 
