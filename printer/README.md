@@ -36,7 +36,7 @@ printer/
     ├── poller.py           # claim → process → print → report loop
     ├── sanitize.py         # strips control characters
     ├── render.py           # message → receipt layout
-    └── devices/            # usb / network / serial ESC/POS, and a console fake
+    └── devices             # usb / network / serial ESC/POS
 ```
 
 ## Configuration
