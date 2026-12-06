@@ -1,2 +1,4 @@
 .env
 printer/config.toml
+.pytest_cache/
+__pycache__/
