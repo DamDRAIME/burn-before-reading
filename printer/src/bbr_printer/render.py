@@ -73,10 +73,17 @@ class Renderer:
         width: int = DEFAULT_WIDTH,
         templates_dir: Path | str = DEFAULT_TEMPLATES_DIR,
     ) -> None:
-        """
-        config: the [render] section (template, dithering, time zone, date format, Chromium).
-        width: the paper's printable width in dots, from [printer] paper_width.
-        templates_dir: where the templates are; only worth changing for tests.
+        """Check the templates and start Chromium.
+
+        Args:
+            config (RenderConfig): the [render] section (template, dithering, time zone, date format, Chromium).
+            width (int): the paper's printable width in dots, from [printer] paper_width.
+            templates_dir (Path | str): where the templates are; only worth changing for tests.
+
+        Raises:
+            ValueError: if the width isn't positive, or the configured template doesn't exist.
+            FileNotFoundError: if the templates directory doesn't exist.
+            RuntimeError: if Playwright's Chromium is missing and can't be downloaded.
         """
         if width <= 0:
             raise ValueError(f"paper width must be above 0 dots, got {width}")
@@ -120,20 +127,40 @@ class Renderer:
             raise
 
     def templates(self) -> list[str]:
-        """Names of the available templates (file names without `.html`), shared or for this width."""
+        """List the templates available at this paper width, shared or specific to it.
+
+        Returns:
+            list[str]: the template names (file names without `.html`), sorted.
+        """
         return sorted({p.stem for folder in self._search_path for p in folder.glob("*.html")})
 
-    def _check_template(self, template: str) -> None:
+    def _validate_template(self, template: str) -> None:
+        """Check that a template exists at this paper width.
+
+        Args:
+            template (str): the template name, without `.html`.
+
+        Raises:
+            ValueError: if there is no such template.
+        """
         if template not in self.templates():
             raise ValueError(f"unknown template {template!r}, expected one of: {', '.join(self.templates())}")
 
     def render_html(self, message: Message, template: str | None = None) -> str:
-        """The template filled with the message, before it goes to the browser. Handy for debugging.
+        """Fill the template with the message, before it goes to the browser. Handy for debugging.
 
-        template: overrides the configured one (e.g. to preview another).
+        Args:
+            message (Message): the claimed message.
+            template (str | None): overrides the configured template (e.g. to preview another).
+
+        Returns:
+            str: the HTML page.
+
+        Raises:
+            ValueError: if there is no such template.
         """
         template = template or self._config.template
-        self._check_template(template)
+        self._validate_template(template)
         context = template_context(message, self._tz, self._config.date_format)
         return self._env.get_template(f"{template}.html").render(
             base=self._dir.as_uri() + "/",
@@ -142,15 +169,26 @@ class Renderer:
         )
 
     def render(self, message: Message, template: str | None = None) -> Image.Image:
-        """The message as a 1-bit (mode "1") image, as wide as the paper and as tall as it needs.
+        """Render the message as the image to print.
 
-        Always pure black and white, so python-escpos prints it as is (given anything grey,
-        it would apply its own Floyd-Steinberg dithering):
+        The image is always pure black and white, so python-escpos prints it as is (given
+        anything grey, it would apply its own Floyd-Steinberg dithering):
           - 576 dots, dithering on:  ordered dithering, greys and gradients become dots;
           - 576 dots, dithering off: threshold at mid-grey;
           - narrower paper:          generous threshold, whatever the dithering setting.
             Scaling turns thin strokes and rules into grey pixels: dithered, they print as
             broken dots; with the threshold they stay solid. Gradients print solid black.
+
+        Args:
+            message (Message): the claimed message.
+            template (str | None): overrides the configured template (e.g. to preview another).
+
+        Returns:
+            Image.Image: a 1-bit (mode "1") image, as wide as the paper and as tall as it needs.
+
+        Raises:
+            ValueError: if there is no such template.
+            playwright.sync_api.Error: if Chromium fails to load or screenshot the page.
         """
         self._page_path.write_text(self.render_html(message, template), encoding="utf-8")
         page = self._context.new_page()
@@ -172,6 +210,7 @@ class Renderer:
         return threshold(img, MID_THRESHOLD)
 
     def close(self) -> None:
+        """Stop Chromium and delete the temporary files. Safe to call more than once."""
         for close in (
             lambda: self._browser.close(),
             lambda: self._playwright.stop(),
@@ -190,7 +229,16 @@ class Renderer:
 
 
 def template_context(message: Message, tz: ZoneInfo, date_format: str) -> dict[str, Any]:
-    """The variables every template receives, from the claim response."""
+    """Build the variables every template receives, from the claim response.
+
+    Args:
+        message (Message): the claimed message.
+        tz (ZoneInfo): the time zone the date is printed in.
+        date_format (str): strftime format of the date.
+
+    Returns:
+        dict[str, Any]: content, sender, location, count, date and message_id.
+    """
     return {
         "content": message.content,
         "sender": message.sender_name,
@@ -204,13 +252,30 @@ def template_context(message: Message, tz: ZoneInfo, date_format: str) -> dict[s
 
 
 def threshold(image: Image.Image, level: int) -> Image.Image:
-    """Grayscale to 1-bit without dithering: pixels darker than `level` (0-255) become black."""
+    """Convert an image to 1-bit without dithering.
+
+    Args:
+        image (Image.Image): the image, in any mode.
+        level (int): 0-255; pixels darker than this become black, the others white.
+
+    Returns:
+        Image.Image: a 1-bit (mode "1") image.
+    """
     gray = image.convert("L")
     return gray.point(lambda v: 255 if v >= level else 0).convert("1", dither=Image.Dither.NONE)
 
 
 def dither(image: Image.Image) -> Image.Image:
-    """Grayscale to 1-bit with ordered dithering. Black and white stay as they are; greys become dots."""
+    """Convert an image to 1-bit with ordered dithering, like the website.
+
+    Black and white stay as they are; greys become dots (a 4x4 Bayer matrix, each cell 2x2 dots).
+
+    Args:
+        image (Image.Image): the image, in any mode.
+
+    Returns:
+        Image.Image: a 1-bit (mode "1") image.
+    """
     gray = np.asarray(image.convert("L"), dtype=np.float32)
     height, width = gray.shape
     tile = _THRESHOLDS.shape[0]
@@ -224,6 +289,17 @@ def _launch_chromium(playwright: Playwright, chromium_path: str | None) -> Brows
     `pip install` can't download it (packages can't run commands after they're installed),
     so a fresh install would otherwise stop here with "Executable doesn't exist".
     A Chromium given in the config is never replaced: if it's missing, that's an error.
+
+    Args:
+        playwright (Playwright): the started Playwright instance.
+        chromium_path (str | None): Chromium to use, or None for Playwright's own.
+
+    Returns:
+        Browser: the running headless Chromium.
+
+    Raises:
+        playwright.sync_api.Error: if the configured Chromium can't be launched.
+        RuntimeError: if Playwright's Chromium is missing and can't be downloaded.
     """
     try:
         return playwright.chromium.launch(executable_path=chromium_path)
@@ -245,38 +321,12 @@ def _launch_chromium(playwright: Playwright, chromium_path: str | None) -> Brows
 
 
 def _allow_local_files_only(route: Route) -> None:
+    """Let the page load local files only, so nothing in a message can reach the network.
+
+    Args:
+        route (Route): the request Chromium is about to make.
+    """
     if route.request.url.startswith("file://"):
         route.continue_()
     else:
         route.abort()
-
-
-def main(argv: list[str] | None = None) -> None:
-    """Preview without a printer: python -m bbr_printer.render message.json -t receipt -o out.png"""
-    parser = argparse.ArgumentParser(description="Render a claimed message (JSON file) to a PNG.")
-    parser.add_argument("message", type=Path, help="JSON body of POST /printer/messages/oldest/claim")
-    parser.add_argument(
-        "-t", "--template", default=RenderConfig().template, help="template name (default: %(default)s)"
-    )
-    parser.add_argument("-o", "--out", type=Path, default=Path("receipt.png"), help="output PNG (default: %(default)s)")
-    parser.add_argument("--timezone", default="Europe/Brussels", help="(default: %(default)s)")
-    parser.add_argument("--width", type=int, default=DEFAULT_WIDTH, help="paper width in dots (default: %(default)s)")
-    parser.add_argument("--no-dithering", action="store_true", help="keep the grayscale screenshot")
-    parser.add_argument("--chromium", help="path to a Chromium or Chrome to use instead of Playwright's")
-    args = parser.parse_args(argv)
-
-    config = RenderConfig(
-        template=args.template,
-        dithering=not args.no_dithering,
-        timezone=args.timezone,
-        chromium_path=args.chromium,
-    )
-    message = Message.model_validate_json(args.message.read_text(encoding="utf-8"))
-    with Renderer(config, width=args.width) as renderer:
-        image = renderer.render(message)
-    image.save(args.out)
-    print(f"{args.out}: {image.width}x{image.height} dots")
-
-
-if __name__ == "__main__":
-    main()
