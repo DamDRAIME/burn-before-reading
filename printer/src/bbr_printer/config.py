@@ -214,7 +214,14 @@ class Config(_Section):
 
 
 def _describe(error: ValidationError) -> str:
-    """One line per problem, as `[section] key: message`."""
+    """Format a validation error for humans.
+
+    Args:
+        error (ValidationError): pydantic's error, for the whole file.
+
+    Returns:
+        str: one indented line per problem, as `[section] key: message`.
+    """
     lines = []
     for problem in error.errors(include_url=False, include_input=False):
         *tables, key = [str(part) for part in problem["loc"]] or ["(file)"]
