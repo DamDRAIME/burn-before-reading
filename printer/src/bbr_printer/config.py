@@ -182,23 +182,35 @@ class Config(_Section):
     render: RenderConfig = RenderConfig()
     logging: LoggingConfig = LoggingConfig()
 
+    @classmethod
+    def load(cls, filepath: Path | str) -> Self:
+        """Read and validate a config.toml.
 
-def load(path: Path | str) -> Config:
-    path = Path(path).expanduser()
-    try:
-        with path.open("rb") as f:
-            data = tomllib.load(f)
-    except FileNotFoundError:
-        raise ConfigError(f"{path}: not found (copy config.example.toml to start)") from None
-    except OSError as e:
-        raise ConfigError(f"{path}: can't be read: {e.strerror}") from None
-    except tomllib.TOMLDecodeError as e:
-        raise ConfigError(f"{path}: invalid TOML: {e}") from None
+        Args:
+            filepath (Path | str): the filepath to config.toml.
 
-    try:
-        return Config.model_validate(data)
-    except ValidationError as e:
-        raise ConfigError(f"{path}:\n{_describe(e)}") from None
+        Returns:
+            Self: the validated configuration, with the printer token loaded.
+
+        Raises:
+            ConfigError: if the file is missing, unreadable, not TOML or invalid; the message
+                lists every problem as `[section] key: message`.
+        """
+        filepath = Path(filepath).expanduser()
+        try:
+            with filepath.open("rb") as f:
+                data = tomllib.load(f)
+        except FileNotFoundError:
+            raise ConfigError(f"{filepath}: not found (copy config.example.toml to start)") from None
+        except OSError as e:
+            raise ConfigError(f"{filepath}: can't be read: {e.strerror}") from None
+        except tomllib.TOMLDecodeError as e:
+            raise ConfigError(f"{filepath}: invalid TOML: {e}") from None
+
+        try:
+            return cls.model_validate(data)
+        except ValidationError as e:
+            raise ConfigError(f"{filepath}:\n{_describe(e)}") from None
 
 
 def _describe(error: ValidationError) -> str:
