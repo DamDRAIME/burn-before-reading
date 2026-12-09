@@ -4,7 +4,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<base href="{{ base }}">
+<base href="{{.Base}}">
 <link rel="stylesheet" href="base.css">
 <style>
   body { padding: 36px 28px 0; font-size: 22px; line-height: 1.6; }
@@ -41,21 +41,21 @@
 <body>
   <div class="head">
     <span>BURN BEFORE READING</span>
-    <span class="head__id">#{{ message_id | upper }}</span>
+    <span class="head__id">#{{upper .MessageID}}</span>
   </div>
 
   <div class="fields">
-    <div class="field"><span class="field__label">FROM</span><span class="field__dots"></span><span class="field__value">{{ sender | upper }}</span></div>
-    <div class="field"><span class="field__label">PLACE</span><span class="field__dots"></span><span class="field__value">{{ location | upper }}</span></div>
-    <div class="field"><span class="field__label">DATE</span><span class="field__dots"></span><span class="field__value">{{ date }}</span></div>
+    <div class="field"><span class="field__label">FROM</span><span class="field__dots"></span><span class="field__value">{{upper .Sender}}</span></div>
+    <div class="field"><span class="field__label">PLACE</span><span class="field__dots"></span><span class="field__value">{{upper .Location}}</span></div>
+    <div class="field"><span class="field__label">DATE</span><span class="field__dots"></span><span class="field__value">{{.Date}}</span></div>
   </div>
 
   <div class="marker"><div class="rule"></div><span>BEGIN MESSAGE</span></div>
 
-  <p class="content">{{ content }}</p>
+  <p class="content">{{.Content}}</p>
 
   <div class="marker"><div class="rule"></div><span>END MESSAGE</span></div>
 
-  <div class="bar">{{ count }} RECEIVED</div>
+  <div class="bar">{{.Count}} RECEIVED</div>
 </body>
 </html>

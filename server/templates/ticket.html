@@ -4,7 +4,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<base href="{{ base }}">
+<base href="{{.Base}}">
 <link rel="stylesheet" href="base.css">
 <style>
   body { padding: 28px 24px 40px; }
@@ -50,21 +50,21 @@
     <div class="top">
       <div class="brand">BURN BEFORE READING</div>
       <div class="serving">NOW PRINTING</div>
-      <p class="count{{ ' count--long' if (count | string | length) > 4 }}">{{ count }}</p>
-      <div class="meta">TICKET #{{ message_id | upper }}</div>
+      <p class="count{{if gt (len .Count) 4}} count--long{{end}}">{{.Count}}</p>
+      <div class="meta">TICKET #{{upper .MessageID}}</div>
     </div>
 
     <div class="perf"><div class="rule"></div><span class="perf__label">READ BELOW</span></div>
 
-    <p class="content">{{ content }}</p>
+    <p class="content">{{.Content}}</p>
 
     <div class="perf"><div class="rule"></div><span class="perf__label">ADDITIONAL DETAILS</span></div>
 
     <dl class="details">
-      <dt>FROM</dt><dd>{{ sender | upper }}</dd>
-      <dt>PLACE</dt><dd>{{ location | upper }}</dd>
-      <dt>DATE</dt><dd>{{ date }}</dd>
-      <dt>ID</dt><dd>{{ message_id | upper }}</dd>
+      <dt>FROM</dt><dd>{{upper .Sender}}</dd>
+      <dt>PLACE</dt><dd>{{upper .Location}}</dd>
+      <dt>DATE</dt><dd>{{.Date}}</dd>
+      <dt>ID</dt><dd>{{upper .MessageID}}</dd>
     </dl>
   </div>
 </body>

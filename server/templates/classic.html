@@ -3,7 +3,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<base href="{{ base }}">
+<base href="{{.Base}}">
 <link rel="stylesheet" href="base.css">
 <style>
   body { padding: 36px 28px 48px; font-size: 22px; line-height: 1.6; }
@@ -26,26 +26,26 @@
 <body>
   <div class="head">
     <span>BURN BEFORE READING</span>
-    <span class="head__no">#{{ message_id | upper }}</span>
+    <span class="head__no">#{{upper .MessageID}}</span>
   </div>
 
   <div class="rule"></div>
 
   <dl class="fields">
-    <dt>FROM</dt><dd>{{ sender | upper }}</dd>
-    <dt>PLACE</dt><dd>{{ location | upper }}</dd>
-    <dt>DATE</dt><dd>{{ date }}</dd>
+    <dt>FROM</dt><dd>{{upper .Sender}}</dd>
+    <dt>PLACE</dt><dd>{{upper .Location}}</dd>
+    <dt>DATE</dt><dd>{{.Date}}</dd>
   </dl>
 
   <div class="rule"></div>
 
-  <p class="content">{{ content }}</p>
+  <p class="content">{{.Content}}</p>
 
   <div class="rule"></div>
 
   <div class="foot">
     <span class="stamp">PRINTED</span>
-    <span>{{ count }} RECEIVED</span>
+    <span>{{.Count}} RECEIVED</span>
   </div>
 </body>
 </html>

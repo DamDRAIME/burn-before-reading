@@ -4,7 +4,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<base href="{{ base }}">
+<base href="{{.Base}}">
 <link rel="stylesheet" href="base.css">
 <style>
   body { padding: 0 0 36px; font-family: var(--sans); }
@@ -42,8 +42,8 @@
 </style>
 </head>
 <body>
-  {% set length = content | length %}
-  {% set size = 'lg' if length <= 90 else ('md' if length <= 240 else 'sm') %}
+  {{$length := runes .Content}}
+  {{$size := "sm"}}{{if le $length 90}}{{$size = "lg"}}{{else if le $length 240}}{{$size = "md"}}{{end}}
 
   <div class="hero">
     <div class="sun"></div>
@@ -52,18 +52,18 @@
       <circle cx="120" cy="120" r="80"/><circle cx="120" cy="120" r="105"/>
     </svg>
     <div class="from__label">FROM</div>
-    <h1 class="from__name">{{ sender }}</h1>
-    <div class="from__place">↳ {{ location | upper }}</div>
+    <h1 class="from__name">{{.Sender}}</h1>
+    <div class="from__place">↳ {{upper .Location}}</div>
   </div>
 
   <div class="bar"></div>
 
-  <p class="content content--{{ size }}">{{ content }}</p>
+  <p class="content content--{{$size}}">{{.Content}}</p>
 
   <div class="foot">
-    <span>#{{ message_id | upper }}</span>
-    <span>{{ date }}</span>
+    <span>#{{upper .MessageID}}</span>
+    <span>{{.Date}}</span>
   </div>
-  <div class="brand">BURN BEFORE READING · {{ count }} RECEIVED</div>
+  <div class="brand">BURN BEFORE READING · {{.Count}} RECEIVED</div>
 </body>
 </html>
