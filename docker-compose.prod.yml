@@ -21,7 +21,7 @@ services:
       retries: 10
     logging: *logging
 
-  # Runs the pending migrations, then exits. Never load migrations/seed.sql here: its tokens are public.
+  # Runs the pending migrations, then exits.
   migrate:
     image: migrate/migrate:v4.15.2
     restart: "no"
@@ -36,6 +36,7 @@ services:
         condition: service_healthy
     logging: *logging
 
+  # Moderation's Classifier Service
   llm:
     image: ghcr.io/ggml-org/llama.cpp:server-v1.1.0
     restart: unless-stopped
@@ -61,6 +62,21 @@ services:
       start_period: 30s
     logging: *logging
 
+  # Headless Chromium that renders messages into the images the printers print.
+  renderer:
+    image: chromedp/headless-shell:159.0.8154.59
+    restart: unless-stopped
+    command: ["--disable-dev-shm-usage"] # Appended to Chromium's flags: Docker's /dev/shm (64 MB) is too small for Chromium
+    cpus: "1" # One render at a time: keep it from starving the classifier and Postgres on the Pi
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9222"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    logging: *logging
+
   api:
     build:
       context: ./server
@@ -69,13 +85,10 @@ services:
       DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}?sslmode=disable
       TRUST_CLOUDFLARE: "true"
       MODERATION_LLM_BASEURL: http://llm:8080
+      RENDER_CHROME_URL: ws://renderer:9222
       WEB_DIR: /web
     volumes:
       - ./web:/web:ro
-    # Uncomment to reach the API from the server itself (curl localhost:8080/health) while debugging.
-    # Bound to 127.0.0.1 so it stays off the internet.
-    # ports:
-    #   - "127.0.0.1:8080:8080"
     depends_on:
       db:
         condition: service_healthy
@@ -83,6 +96,10 @@ services:
         condition: service_completed_successfully
       llm:
         condition: service_healthy
+      renderer:
+        # Not service_healthy: the API connects to the renderer at the first render and reconnects
+        # after a restart, so it serves requests even while the renderer is down.
+        condition: service_started
     logging: *logging
 
   cloudflared:

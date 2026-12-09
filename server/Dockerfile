@@ -17,8 +17,11 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 # distroless/static: CA certificates, no shell, no package manager; runs as uid 65532
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=builder /out/bbr /bbr
+# Receipt templates, base.css and fonts: read at startup and handed to the renderer's Chromium
+COPY templates /templates
 
 ENV ADDR=:8080
+ENV TEMPLATES_DIR=/templates
 EXPOSE 8080
 
 USER nonroot:nonroot

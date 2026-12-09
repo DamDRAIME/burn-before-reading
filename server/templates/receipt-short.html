@@ -5,7 +5,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<base href="{{ base }}">
+<base href="{{.Base}}">
 <link rel="stylesheet" href="base.css">
 <style>
   body { padding: 36px 28px 44px; font-size: 22px; line-height: 1.5; }
@@ -41,8 +41,8 @@
 </style>
 </head>
 <body>
-  {# `date` is "14 NOV 2026 14:02": split it into the date and the time, like a till does. #}
-  {% set when = date.rsplit(' ', 1) %}
+  {{/* `date` is "14 NOV 2026 14:02": split it into the date and the time, like a till does. */}}
+  {{$when := rsplit .Date " "}}
 
   <div class="shop">
     <h1 class="shop__name">BURN BEFORE READING</h1>
@@ -50,13 +50,13 @@
 
   <div class="double"></div>
 
-  <div class="row"><span>RECEIPT</span><span>#{{ message_id | upper }}</span></div>
-  {% if when | length == 2 %}
-  <div class="row"><span>DATE {{ when[0] }}</span><span>TIME {{ when[1] }}</span></div>
-  {% else %}
-  <div class="row"><span>DATE</span><span>{{ date }}</span></div>
-  {% endif %}
-  <div class="row"><span>SERVED BY</span><span>{{ sender | upper }}</span></div>
+  <div class="row"><span>RECEIPT</span><span>#{{upper .MessageID}}</span></div>
+  {{if eq (len $when) 2}}
+  <div class="row"><span>DATE {{index $when 0}}</span><span>TIME {{index $when 1}}</span></div>
+  {{else}}
+  <div class="row"><span>DATE</span><span>{{.Date}}</span></div>
+  {{end}}
+  <div class="row"><span>SERVED BY</span><span>{{upper .Sender}}</span></div>
 
   <div class="rule"></div>
 
@@ -64,9 +64,9 @@
     <span class="items__head">QTY</span><span class="items__head">ITEM</span><span class="items__head amt">AMT</span>
 
     <span>1</span><span>MESSAGE</span><span class="amt">0.00</span>
-    <p class="content note">{{ content }}</p>
+    <p class="content note">{{.Content}}</p>
 
-    <span>{{ content | wordcount }}</span><span>WORDS</span><span class="amt">0.00</span>
+    <span>{{wordcount .Content}}</span><span>WORDS</span><span class="amt">0.00</span>
   </div>
 
   <div class="rule"></div>
@@ -75,7 +75,7 @@
 
   <div class="double"></div>
 
-  <div class="total"><span>TOTAL</span><span>{{ count }}</span></div>
+  <div class="total"><span>TOTAL</span><span>{{.Count}}</span></div>
   <div class="total__caption">messages received so far</div>
 
   <div class="double"></div>
@@ -83,7 +83,7 @@
   <div class="bye">
     <div class="bye__thanks">*** THANK YOU · WRITE AGAIN ***</div>
     <div class="bye__small">NO REFUNDS ON WORDS ONCE READ</div>
-    <div class="bye__branch">{{ location | upper }}</div>
+    <div class="bye__branch">{{upper .Location}}</div>
   </div>
 </body>
 </html>

@@ -18,11 +18,23 @@ services:
       - DB_NAME=mydatabase
       - DATABASE_URL=postgres://myuser:mypassword@db:5432/mydatabase?sslmode=disable
       - MODERATION_LLM_BASEURL=http://llm:8080
+      - RENDER_CHROME_URL=ws://renderer:9222
+      - TEMPLATES_DIR=/workspace/templates
+      # For the Chromium tests of internal/render: go test ./internal/render/
+      - BBR_TEST_CHROME_URL=ws://renderer:9222
     depends_on:
       db:
         condition: service_started
       llm:
         condition: service_healthy
+      renderer:
+        condition: service_started
+
+  # -- Renderer: headless Chromium turning messages into images --
+  renderer:
+    image: chromedp/headless-shell:159.0.8154.59
+    container_name: server_dev_renderer
+    command: ["--disable-dev-shm-usage"]
 
   # -- Moderation's Classifier Service --
   llm:
