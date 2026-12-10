@@ -276,7 +276,8 @@ export function writePage(ctx) {
     const pState = p ? printerState(p) : null;
     const prefix = st.message?.source === 'admin' ? 'Queued.' : 'Approved.';
     const lines = {
-      awaiting: 'Waiting for a moderator.',
+      // Admin messages skip moderation: the only wait is the server rendering the receipt.
+      awaiting: st.message?.source === 'admin' ? 'Preparing the receipt.' : 'Waiting for a moderator.',
       queued: pState?.kind === 'asleep' ? `${prefix} Prints at ${p.quiet_end}.`
         : pState?.kind === 'offline' ? `${prefix} Waiting for the printer.`
           : `${prefix} Next in line.`,

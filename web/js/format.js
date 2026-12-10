@@ -133,16 +133,20 @@ export function joinTokenStatusText(token) {
 
 export const TERMINAL_STATUSES = new Set(['printed', 'rejected', 'failed']);
 
-/** What the sender sees: awaiting | queued | printing | printed | rejected | failed. */
+/**
+ * What the sender sees: awaiting | queued | printing | printed | rejected | failed.
+ * The API reports the real status; the steps before a decision (rendering, automated review,
+ * held for an admin) all read as "awaiting", so a sender can't tell their message was flagged.
+ */
 export function senderStage(status) {
   switch (status) {
-    case 'awaiting_review': // user routes already report it as awaiting_approval
-    case 'awaiting_approval':
+    case 'submitted':
+    case 'rendered':
+    case 'reviewed':
       return 'awaiting';
     case 'pending':
       return 'queued';
     case 'claimed':
-    case 'processed':
       return 'printing';
     default:
       return status;
@@ -151,11 +155,11 @@ export function senderStage(status) {
 
 /** Status shapes and labels, as drawn in the design. */
 export const STATUS = {
-  awaiting_review: { shape: 'awaiting', label: 'In review' },
-  awaiting_approval: { shape: 'awaiting', label: 'Awaiting approval' },
+  submitted: { shape: 'awaiting', label: 'Rendering' },
+  rendered: { shape: 'awaiting', label: 'In review' },
+  reviewed: { shape: 'awaiting', label: 'Awaiting approval' },
   pending: { shape: 'queued', label: 'In queue' },
   claimed: { shape: 'printing', label: 'Printing' },
-  processed: { shape: 'printing', label: 'Printing' },
   printed: { shape: 'printed', label: 'Printed' },
   failed: { shape: 'failed', label: 'Failed' },
   rejected: { shape: 'rejected', label: 'Rejected' },

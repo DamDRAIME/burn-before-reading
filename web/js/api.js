@@ -110,6 +110,7 @@ export const api = {
   approve: (messageId) => request('admin', 'PATCH', `/admin/messages/${id(messageId)}/approve`),
   reject: (messageId) => request('admin', 'PATCH', `/admin/messages/${id(messageId)}/reject`),
   requeue: (messageId) => request('admin', 'PATCH', `/admin/messages/${id(messageId)}/requeue`),
+  adminUpdatePrinter: (printerId, body) => request('admin', 'PATCH', `/admin/printers/${id(printerId)}`, { body }),
   adminModeration: () => request('admin', 'GET', '/admin/moderation'),
   adminSetModeration: (enabled) => request('admin', 'PUT', '/admin/moderation', { body: { enabled } }),
   adminSetQuietHours: (printerId, body) => request('admin', 'PUT', `/admin/printers/${id(printerId)}/quiet_hours`, { body }),
@@ -128,6 +129,16 @@ export const api = {
   adminRevokeSession: (userId, sessionId) => request('admin', 'DELETE', `/admin/users/${id(userId)}/sessions/${id(sessionId)}`),
   adminRevokeAllSessions: (userId) => request('admin', 'DELETE', `/admin/users/${id(userId)}/sessions`),
 };
+
+/**
+ * The receipt image the server rendered for a message (a PNG, for an <img src>; the session cookie
+ * goes along). The server lets the browser cache it for an hour, so the render time is part of the
+ * URL: a message rendered again gets a new URL instead of the stale image.
+ */
+export function messageImageUrl(message, role = 'admin') {
+  const url = `${BASE}/${role}/messages/${id(message.id)}/image`;
+  return message.rendered_at ? `${url}?v=${encodeURIComponent(message.rendered_at)}` : url;
+}
 
 const CODE_PATTERN = /bbr_(invite|join)_[A-Za-z0-9_-]+/;
 
