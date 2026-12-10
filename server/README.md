@@ -35,9 +35,9 @@ Messages sent by an admin skip moderation. A printer can have quiet hours, durin
 flowchart LR
     submitted -- image ready --> rendered
     rendered -- passes moderation --> pending
-    rendered -- flagged --> reviewed
-    reviewed -- admin approves --> pending
-    reviewed -- admin rejects --> rejected
+    rendered -- flagged --> awaiting_approval
+    awaiting_approval -- admin approves --> pending
+    awaiting_approval -- admin rejects --> rejected
     submitted -. admin message .-> pending
     pending -- printer claims it --> claimed
     claimed -- printed --> printed

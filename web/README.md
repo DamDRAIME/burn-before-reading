@@ -17,11 +17,11 @@ The website people use to write messages, follow them until they're printed, and
 The server checks every web message automatically first (see the server README). On `/admin`:
 
 - **The switch** at the top of Approvals shows whether the automated moderation is on. **Turn off** asks for confirmation first. While it's off the bar turns red, and web messages go straight to the printer. The server turns it back on when it restarts.
-- **Approval cards** (status `reviewed`) show the receipt exactly as it will print (the server renders it; click it for full size) and list the flags that held it: a label such as *Link* or *Banned word*, plus the detail (what matched, the classifier's verdict, or why the classifier failed).
+- **Approval cards** (status `awaiting_approval`) show the receipt exactly as it will print (the server renders it; click it for full size) and list the flags that held it: a label such as *Link* or *Banned word*, plus the detail (what matched, the classifier's verdict, or why the classifier failed).
 - **The message log** has an **In review** filter for messages the moderation hasn't decided on yet (`submitted`: waiting for the renderer; `rendered`: waiting for the automated review), and the Approvals heading counts both. Each row has a **Details** button, which reads *N flags* in red when the message has flags. It opens a pane with the whole message, its rendered receipt, who moderated it (automatically or by an admin) and when, its flags, the last rendering or print error, and Approve / Reject while it's awaiting approval.
-- **Senders never see any of this.** User routes report the real status but leave the flags out; Write and History show `submitted`, `rendered` and `reviewed` alike as "awaiting", so a sender can't tell their message was flagged.
+- **Senders never see any of this.** User routes report the real status but leave the flags out; Write and History show `submitted`, `rendered` and `awaiting_approval` alike as "awaiting", so a sender can't tell their message was flagged.
 
-Statuses: `submitted` → `rendered` → `pending` (or `reviewed` → `pending` / `rejected`) → `claimed` → `printed` (or `failed`). Admin messages go `submitted` → `pending`. See the server README for the full lifecycle.
+Statuses: `submitted` → `rendered` → `pending` (or `awaiting_approval` → `pending` / `rejected`) → `claimed` → `printed` (or `failed`). Admin messages go `submitted` → `pending`. See the server README for the full lifecycle.
 
 ### Printers
 

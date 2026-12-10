@@ -11,25 +11,25 @@ import (
 type Status string
 
 const (
-	StatusSubmitted Status = "submitted"
-	StatusRendered  Status = "rendered"
-	StatusReviewed  Status = "reviewed"
-	StatusRejected  Status = "rejected"
-	StatusPending   Status = "pending"
-	StatusClaimed   Status = "claimed"
-	StatusPrinted   Status = "printed"
-	StatusFailed    Status = "failed"
+	StatusSubmitted        Status = "submitted"
+	StatusRendered         Status = "rendered"
+	StatusAwaitingApproval Status = "awaiting_approval"
+	StatusRejected         Status = "rejected"
+	StatusPending          Status = "pending"
+	StatusClaimed          Status = "claimed"
+	StatusPrinted          Status = "printed"
+	StatusFailed           Status = "failed"
 )
 
 var validStatuses = map[Status]bool{
-	StatusSubmitted: true,
-	StatusRendered:  true,
-	StatusReviewed:  true,
-	StatusRejected:  true,
-	StatusPending:   true,
-	StatusClaimed:   true,
-	StatusPrinted:   true,
-	StatusFailed:    true,
+	StatusSubmitted:        true,
+	StatusRendered:         true,
+	StatusAwaitingApproval: true,
+	StatusRejected:         true,
+	StatusPending:          true,
+	StatusClaimed:          true,
+	StatusPrinted:          true,
+	StatusFailed:           true,
 }
 
 func ParseStatus(value string) (Status, bool) {

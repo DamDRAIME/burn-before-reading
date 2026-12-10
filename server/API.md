@@ -91,7 +91,7 @@ Each link between a user and a printer has a **role**, `member` or `owner`. Both
 4. **Joining another printer.** A signed-in user sends `POST /user/memberships {join_token}`. The account becomes a member of the token's printer, and the response is the updated `/me`. A token that can't be used gets `400` (not `401`: the session is fine). Being already on that printer, or a name clash there, gets `409`. In both cases the token remains usable. Whoever uses a token joins **as themselves**; the owner sees who it was (`used_by`) in the token list and can remove them.
 5. **Sending.** A user may only send to the printers they are linked to. Any other printer gets `404 printer not found`, so its existence isn't revealed. `GET /user/printers` lists the allowed ones.
 6. **Leaving or being removed.** The owner removes a member, the admin drops the printer with `PUT /admin/users/{id}/printers`, or the user leaves with `DELETE /user/memberships/{printerID}`. An owner can't leave their own printer (`409`); the admin removes or transfers ownership. On every path:
-   - the user's queued messages to that printer (`submitted`, `rendered`, `reviewed` and `pending`) are rejected, so nothing they sent is printed afterwards;
+   - the user's queued messages to that printer (`submitted`, `rendered`, `awaiting_approval` and `pending`) are rejected, so nothing they sent is printed afterwards;
    - if the user has no printer left, all their sessions are revoked and their pending invite stops working. The account and its message history are kept. If they join again with a token and no session, a new account is created.
 7. **Ownership (admin only).** There is one owner per printer and one owned printer per user, enforced by two partial unique indexes; an owner can still be a member of other printers.
    - `PUT /admin/printers/{id}/owner {user_id}` does it in one transaction: it demotes the current owner to member, then promotes or adds the new owner. The new owner already owning another printer gets `409`.
@@ -160,19 +160,19 @@ Note over U,P: 3. Automated review (background worker)
 loop until no rendered message is left
 API->>DB: SELECT oldest rendered
 API->>API: moderation disabled? rules? classifier?
-API->>DB: UPDATE status=pending (moderated_by=auto, moderated_at)<br/>or status=reviewed, append moderation_flags<br/>WHERE status=rendered
+API->>DB: UPDATE status=pending (moderated_by=auto, moderated_at)<br/>or status=awaiting_approval, append moderation_flags<br/>WHERE status=rendered
 end
 Note over U,P: 4. Manual moderation
-A->>API: GET /api/v1/admin/messages?status=reviewed
+A->>API: GET /api/v1/admin/messages?status=awaiting_approval
 API-->>A: 200 [messages]
 A->>API: GET /api/v1/admin/messages/{id}/image
 API-->>A: 200 image/png
 alt approve
 A->>API: PATCH /api/v1/admin/messages/{id}/approve
-API->>DB: UPDATE status=pending, moderated_at=now(), moderated_by=admin<br/>WHERE status=reviewed
+API->>DB: UPDATE status=pending, moderated_at=now(), moderated_by=admin<br/>WHERE status=awaiting_approval
 else reject
 A->>API: PATCH /api/v1/admin/messages/{id}/reject
-API->>DB: UPDATE status=rejected, moderated_at=now(), moderated_by=admin<br/>WHERE status=reviewed
+API->>DB: UPDATE status=rejected, moderated_at=now(), moderated_by=admin<br/>WHERE status=awaiting_approval
 end
 API-->>A: 200 (409 if status already changed)
 Note over U,P: 5. Printing
@@ -259,8 +259,8 @@ All prefixed with `/api/v1/admin`, with the session token of an [admin](#admins)
 | `POST` | `/messages` | `{"printer_id", "content"}` | `201 message`, status `submitted`; `pending` once rendered, without moderation |
 | `GET` | `/messages/{id}` | | `200 message` |
 | `GET` | `/messages/{id}/image` | | `200` `image/png`: the [rendered](ARCHITECTURE.md#rendering) receipt; `404` if it has none |
-| `PATCH` | `/messages/{id}/approve` | | `200 message` (`reviewed` → `pending`) |
-| `PATCH` | `/messages/{id}/reject` | | `200 message` (`reviewed` → `rejected`) |
+| `PATCH` | `/messages/{id}/approve` | | `200 message` (`awaiting_approval` → `pending`) |
+| `PATCH` | `/messages/{id}/reject` | | `200 message` (`awaiting_approval` → `rejected`) |
 | `PATCH` | `/messages/{id}/requeue` | | `200 message` (`failed` → `pending` if it has an image, `failed` → `submitted` to render it again otherwise) |
 | `GET` | `/moderation` | | `200 {"enabled"}` |
 | `PUT` | `/moderation` | `{"enabled"}` (required) | `200 {"enabled"}`: switches the [automated moderation](ARCHITECTURE.md#moderation) on or off |

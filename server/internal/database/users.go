@@ -927,7 +927,7 @@ func rejectQueuedMessages(ctx context.Context, tx pgx.Tx, userID uuid.UUID, prin
 		userID,
 		messages.SourceWeb,
 		printerIDs,
-		[]messages.Status{messages.StatusSubmitted, messages.StatusRendered, messages.StatusReviewed, messages.StatusPending},
+		[]messages.Status{messages.StatusSubmitted, messages.StatusRendered, messages.StatusAwaitingApproval, messages.StatusPending},
 	)
 	if err != nil {
 		return fmt.Errorf("reject queued messages: %w", err)

@@ -142,7 +142,7 @@ export function senderStage(status) {
   switch (status) {
     case 'submitted':
     case 'rendered':
-    case 'reviewed':
+    case 'awaiting_approval':
       return 'awaiting';
     case 'pending':
       return 'queued';
@@ -157,7 +157,7 @@ export function senderStage(status) {
 export const STATUS = {
   submitted: { shape: 'awaiting', label: 'Rendering' },
   rendered: { shape: 'awaiting', label: 'In review' },
-  reviewed: { shape: 'awaiting', label: 'Awaiting approval' },
+  awaiting_approval: { shape: 'awaiting', label: 'Awaiting approval' },
   pending: { shape: 'queued', label: 'In queue' },
   claimed: { shape: 'printing', label: 'Printing' },
   printed: { shape: 'printed', label: 'Printed' },

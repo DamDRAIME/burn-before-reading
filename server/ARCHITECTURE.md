@@ -117,10 +117,10 @@ submitted --> pending : image saved, admin message<br/>or already moderated (ren
 submitted --> failed : render can't succeed<br/>(last_error)
 submitted --> rejected : sender removed<br/>from the printer (moderated_at)
 rendered --> pending : automated review passes,<br/>or moderation disabled<br/>(moderated_at, moderated_by=auto)
-rendered --> reviewed : a rule or the classifier<br/>flags it, or the classifier fails<br/>(moderation_flags)
+rendered --> awaiting_approval : a rule or the classifier<br/>flags it, or the classifier fails<br/>(moderation_flags)
 rendered --> rejected : sender removed<br/>from the printer (moderated_at)
-reviewed --> pending : admin approves<br/>(moderated_at, moderated_by=admin)
-reviewed --> rejected : admin rejects, or sender removed<br/>from the printer (moderated_at)
+awaiting_approval --> pending : admin approves<br/>(moderated_at, moderated_by=admin)
+awaiting_approval --> rejected : admin rejects, or sender removed<br/>from the printer (moderated_at)
 pending --> rejected : sender removed<br/>from the printer (moderated_at)
 pending --> claimed : printer claims oldest job<br/>(claimed_at, attempts+1)
 claimed --> printed : success (printed_at)
@@ -165,13 +165,13 @@ Chromium never reads a file or the network. The page lives at `http://bbr.render
 
 ## Moderation
 
-Every web message is checked automatically before it can be printed. The automated moderation never rejects anything: it either lets a message through to `pending` or holds it in `reviewed` for a person, with the reasons in `moderation_flags`. Admin messages skip it. It runs after [rendering](#rendering), so the person deciding sees the receipt exactly as it would print.
+Every web message is checked automatically before it can be printed. The automated moderation never rejects anything: it either lets a message through to `pending` or holds it in `awaiting_approval` for a person, with the reasons in `moderation_flags`. Admin messages skip it. It runs after [rendering](#rendering), so the person deciding sees the receipt exactly as it would print.
 
 **How it runs.** A background worker in the API reviews `rendered` messages oldest first. The render worker wakes it as soon as an image is saved, so a review takes about a second. It also runs at startup (messages left over from a restart) and every minute as a safety net. Each message goes through these steps, and the first one that applies decides:
 
 1. **Moderation disabled** by an admin: the message goes to `pending` with a `moderation_disabled` flag, so it's visible later that nothing checked it.
-2. **Rules** (`internal/moderation/rules.go`): if any rule fires, the message goes to `reviewed` with one flag per rule, and the classifier is not called.
-3. **Classifier** (a small LLM, see below): `safe` goes to `pending`. `controversial` or `unsafe` goes to `reviewed` with an `llm_flagged` flag giving the verdict and categories. A failed call also goes to `reviewed`, with an `llm_unavailable` flag holding the error: a message never reaches `pending` without a verdict.
+2. **Rules** (`internal/moderation/rules.go`): if any rule fires, the message goes to `awaiting_approval` with one flag per rule, and the classifier is not called.
+3. **Classifier** (a small LLM, see below): `safe` goes to `pending`. `controversial` or `unsafe` goes to `awaiting_approval` with an `llm_flagged` flag giving the verdict and categories. A failed call also goes to `awaiting_approval`, with an `llm_unavailable` flag holding the error: a message never reaches `pending` without a verdict.
 
 A message an admin approves or rejects while it is still being reviewed keeps the admin's decision: the worker's update only applies to messages still in `rendered`.
 
@@ -198,10 +198,10 @@ Categories: Violent
 ```
 `Safety` is `Safe`, `Controversial` or `Unsafe`. `Categories: None` means no category. The parsing is strict: a missing or repeated line, an unknown label, an unexpected line, a truncated reply, an HTTP error or no reply within 30 seconds all count as a failed call, so the message goes to a person with an `llm_unavailable` flag. If the API shuts down during a review, the message stays in `rendered` and is reviewed again on the next start.
 
-Without `MODERATION_LLM_BASEURL`, the API logs a warning at startup and uses `moderation.NoClassifier`, which always fails: every message that passes the rules goes to `reviewed` with `llm_unavailable: no classifier configured`.
+Without `MODERATION_LLM_BASEURL`, the API logs a warning at startup and uses `moderation.NoClassifier`, which always fails: every message that passes the rules goes to `awaiting_approval` with `llm_unavailable: no classifier configured`.
 
 The classifier judges what the message says, so a message that tries to talk the model into a `Safe` verdict can still get one. It complements the rules and the human review. It doesn't replace them.
 
-**Switching it off.** `PUT /admin/moderation {"enabled": false}` sends every new web message, and any message still in `rendered`, straight to `pending` once it is rendered. Messages already in `reviewed` stay there. The setting is kept in memory only: moderation is enabled again after a restart, so forgetting to switch it back on fails safe. Switching it off is logged as a warning with the admin's ID.
+**Switching it off.** `PUT /admin/moderation {"enabled": false}` sends every new web message, and any message still in `rendered`, straight to `pending` once it is rendered. Messages already in `awaiting_approval` stay there. The setting is kept in memory only: moderation is enabled again after a restart, so forgetting to switch it back on fails safe. Switching it off is logged as a warning with the admin's ID.
 
-**What senders see.** User responses show the real status, including `submitted`, `rendered` and `reviewed`, but never include `moderation_flags`, so a sender can't see which rule caught them and rephrase around it. A sender can still tell that a message was held (`reviewed`) from one that passed (`pending`). The website shows `submitted`, `rendered` and `reviewed` alike, as "awaiting approval".
+**What senders see.** User responses show the real status, including `submitted`, `rendered` and `awaiting_approval`, but never include `moderation_flags`, so a sender can't see which rule caught them and rephrase around it. A sender can still tell that a message was held (`awaiting_approval`) from one that passed (`pending`). The website shows `submitted`, `rendered` and `awaiting_approval` alike, as "awaiting approval".

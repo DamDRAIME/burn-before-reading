@@ -13,7 +13,7 @@ const WEEKS = 52;
 const FILTERS = [
   ['all', 'All', null],
   ['review', 'In review', 'submitted,rendered'],
-  ['waiting', 'Awaiting', 'reviewed'],
+  ['waiting', 'Awaiting', 'awaiting_approval'],
   ['queue', 'In queue', 'pending,claimed'],
   ['printed', 'Printed', 'printed'],
   ['problems', 'Failed & rejected', 'failed,rejected'],
@@ -308,7 +308,7 @@ export function adminPage(ctx) {
             ? 'Not rendered yet: the automated moderation looks at it once it is.'
             : m.status === 'rendered'
               ? 'The automated moderation hasn’t looked at it yet.'
-              : m.status === 'reviewed'
+              : m.status === 'awaiting_approval'
                 ? 'Held by the automated moderation: waiting for an admin.'
               : m.status === 'rejected'
                 ? 'Rejected with no moderator recorded, usually because the sender was removed from the printer.'
@@ -319,7 +319,7 @@ export function adminPage(ctx) {
     openPane({
       title: `#${seqNo(m.sequence_number)}`,
       render(body) {
-        const actions = m.status === 'reviewed' && h('div', { class: 'tool__actions' },
+        const actions = m.status === 'awaiting_approval' && h('div', { class: 'tool__actions' },
           h('button', { type: 'button', class: 'btn btn--outline btn--sm', onClick: () => { closePane(); act(m, 'reject'); } }, 'Reject'),
           h('button', { type: 'button', class: 'btn btn--solid btn--sm', onClick: () => { closePane(); act(m, 'approve'); } }, 'Approve'));
         fill(body,
@@ -327,7 +327,7 @@ export function adminPage(ctx) {
             h('p', { class: 'strong' }, m.sender_name, h('span', { class: 'muted normal' }, ' to '), toName(m.printer_id)),
             h('p', { class: 'approval__body' }, m.content),
             h('p', { class: 'mono small muted' }, [receiptDate(m.created_at), m.sender_ip].filter(Boolean).join(' · ')),
-            h('span', { class: 'status-cell' }, shape((STATUS[m.status] ?? STATUS.reviewed).shape), STATUS[m.status]?.label ?? m.status)),
+            h('span', { class: 'status-cell' }, shape((STATUS[m.status] ?? STATUS.awaiting_approval).shape), STATUS[m.status]?.label ?? m.status)),
           paneSection('Receipt',
             m.rendered_at
               ? [receiptImage(m, { label: 'The rendered receipt' }), h('p', { class: 'mono small muted' }, `Rendered ${receiptDate(m.rendered_at)}`)]
@@ -816,7 +816,7 @@ export function adminPage(ctx) {
       const [printers, users, waiting, toRender, review, queue] = await Promise.all([
         fetchAll(api.adminPrinters),
         fetchAll(api.adminUsers),
-        fetchAll(api.adminMessages, { status: 'reviewed', order: 'asc' }),
+        fetchAll(api.adminMessages, { status: 'awaiting_approval', order: 'asc' }),
         fetchAll(api.adminMessages, { status: 'submitted' }),
         fetchAll(api.adminMessages, { status: 'rendered' }),
         fetchAll(api.adminMessages, { status: 'pending,claimed' }),
