@@ -1,7 +1,7 @@
 // Admin console: numbers, a year of printing, the approval queue, printers and the full log.
 
 import { fill, h, rings, shape } from '../dom.js';
-import { api, ApiError, fetchAll, joinLink, PAGE_SIZE } from '../api.js';
+import { api, ApiError, fetchAll, joinLink, messageImageUrl, PAGE_SIZE } from '../api.js';
 import { dayKey, flagLabel, longDate, MONTHS_SHORT, printerState, quietHoursText, receiptDate, seqNo, shortDate, STATUS, timeAgo } from '../format.js';
 import { closePane, confirmButton, copyField, openPane } from '../pane.js';
 import { joinLinksList, quietHoursForm } from '../printer-tools.js';
@@ -12,12 +12,28 @@ const WEEKS = 52;
 
 const FILTERS = [
   ['all', 'All', null],
-  ['review', 'In review', 'awaiting_review'],
-  ['waiting', 'Awaiting', 'awaiting_approval'],
-  ['queue', 'In queue', 'pending,claimed,processed'],
+  ['review', 'In review', 'submitted,rendered'],
+  ['waiting', 'Awaiting', 'reviewed'],
+  ['queue', 'In queue', 'pending,claimed'],
   ['printed', 'Printed', 'printed'],
   ['problems', 'Failed & rejected', 'failed,rejected'],
 ];
+
+// Paper widths the server accepts, in printer dots.
+const PAPER_WIDTHS = [
+  [576, '576 dots · 80 mm paper'],
+  [512, '512 dots · 80 mm, narrower print area'],
+  [384, '384 dots · 58 mm paper'],
+];
+
+// The templates in server/templates/. The server has no route listing them; it rejects an unknown
+// one with the list it expects, which the form shows. Keep in sync when adding a template.
+const TEMPLATES = ['classic', 'dispatch', 'poster', 'receipt', 'receipt-short', 'ticket'];
+
+/** "576 dots · receipt-short · dithered" */
+function printSettingsText(p) {
+  return `${p.paper_width} dots · ${p.template} · ${p.dithering ? 'dithered' : 'no dithering'}`;
+}
 
 function heatLevel(n) {
   if (n === 0) return 0;
@@ -46,7 +62,8 @@ export function adminPage(ctx) {
     printers: [],
     users: [],
     waiting: [],
-    reviewCount: 0, // web messages the automated moderation hasn't decided on yet
+    renderCount: 0, // messages waiting for the renderer (they pile up when it's down)
+    reviewCount: 0, // rendered web messages the automated moderation hasn't decided on yet
     moderation: null, // true / false once loaded
     moderationBusy: false,
     moderationError: null,
@@ -228,8 +245,28 @@ export function adminPage(ctx) {
       st.moderationError && h('p', { class: 'form-error', role: 'alert' }, st.moderationError));
   }
 
+  /**
+   * The receipt exactly as the printer will print it, rendered by the server. Opens full size
+   * in a new tab. Messages printed before server rendering have no image: the slot says so.
+   */
+  function receiptImage(m, { label = 'The receipt as it will print' } = {}) {
+    const src = messageImageUrl(m);
+    const slot = h('a', { class: 'render', href: src, target: '_blank', rel: 'noopener', title: 'Open full size' });
+    const img = h('img', {
+      class: 'render__img',
+      src,
+      alt: `${label}: ${m.content}`,
+      loading: 'lazy',
+      decoding: 'async',
+      onError: () => fill(slot, h('span', { class: 'render__missing' }, 'No image')),
+    });
+    fill(slot, img);
+    return slot;
+  }
+
   function paintQueue() {
     const subtitle = ['Oldest first · approved messages go straight to the printer'];
+    if (st.renderCount > 0) subtitle.push(`${st.renderCount} waiting to be rendered`);
     if (st.reviewCount > 0) subtitle.push(`${st.reviewCount} in automated review`);
     fill(queueHeadEl,
       h('div', { class: 'section-head' },
@@ -241,6 +278,7 @@ export function adminPage(ctx) {
         ? h('div', { class: 'approvals' }, st.waiting.map((m) => {
           const busy = st.busy.has(m.id);
           return h('article', { class: 'approval' },
+            receiptImage(m),
             h('div', { class: 'approval__main' },
               h('div', { class: 'approval__who' },
                 h('span', { class: 'strong' }, m.sender_name, h('span', { class: 'muted normal' }, ' to '), toName(m.printer_id)),
@@ -266,10 +304,12 @@ export function adminPage(ctx) {
         ? `Passed automatically${m.moderated_at ? `, ${receiptDate(m.moderated_at)}` : ''}.`
         : m.moderated_by === 'admin'
           ? `Decided by an admin${m.moderated_at ? `, ${receiptDate(m.moderated_at)}` : ''}.`
-          : m.status === 'awaiting_review'
-            ? 'The automated moderation hasn’t looked at it yet.'
-            : m.status === 'awaiting_approval'
-              ? 'Waiting for an admin.'
+          : m.status === 'submitted'
+            ? 'Not rendered yet: the automated moderation looks at it once it is.'
+            : m.status === 'rendered'
+              ? 'The automated moderation hasn’t looked at it yet.'
+              : m.status === 'reviewed'
+                ? 'Held by the automated moderation: waiting for an admin.'
               : m.status === 'rejected'
                 ? 'Rejected with no moderator recorded, usually because the sender was removed from the printer.'
                 : m.moderated_at
@@ -279,7 +319,7 @@ export function adminPage(ctx) {
     openPane({
       title: `#${seqNo(m.sequence_number)}`,
       render(body) {
-        const actions = m.status === 'awaiting_approval' && h('div', { class: 'tool__actions' },
+        const actions = m.status === 'reviewed' && h('div', { class: 'tool__actions' },
           h('button', { type: 'button', class: 'btn btn--outline btn--sm', onClick: () => { closePane(); act(m, 'reject'); } }, 'Reject'),
           h('button', { type: 'button', class: 'btn btn--solid btn--sm', onClick: () => { closePane(); act(m, 'approve'); } }, 'Approve'));
         fill(body,
@@ -287,14 +327,19 @@ export function adminPage(ctx) {
             h('p', { class: 'strong' }, m.sender_name, h('span', { class: 'muted normal' }, ' to '), toName(m.printer_id)),
             h('p', { class: 'approval__body' }, m.content),
             h('p', { class: 'mono small muted' }, [receiptDate(m.created_at), m.sender_ip].filter(Boolean).join(' · ')),
-            h('span', { class: 'status-cell' }, shape((STATUS[m.status] ?? STATUS.awaiting_approval).shape), STATUS[m.status]?.label ?? m.status)),
+            h('span', { class: 'status-cell' }, shape((STATUS[m.status] ?? STATUS.reviewed).shape), STATUS[m.status]?.label ?? m.status)),
+          paneSection('Receipt',
+            m.rendered_at
+              ? [receiptImage(m, { label: 'The rendered receipt' }), h('p', { class: 'mono small muted' }, `Rendered ${receiptDate(m.rendered_at)}`)]
+              : h('p', { class: 'muted small' }, m.status === 'submitted' ? 'Not rendered yet.' : 'Never rendered.')),
           paneSection('Moderation',
             h('p', { class: 'tool__lede' }, moderatedText),
             flagList(m.moderation_flags) ?? h('p', { class: 'muted small' }, 'No flags.'),
             actions),
-          m.last_error && paneSection('Printing',
+          // Rendering errors fail a message before any print attempt.
+          m.last_error && paneSection(m.attempts > 0 ? 'Printing' : 'Rendering',
             h('p', { class: 'small' }, `Last error: ${m.last_error}`),
-            h('p', { class: 'muted small' }, `${m.attempts} ${m.attempts === 1 ? 'attempt' : 'attempts'}`)));
+            m.attempts > 0 && h('p', { class: 'muted small' }, `${m.attempts} ${m.attempts === 1 ? 'attempt' : 'attempts'}`)));
       },
     });
   }
@@ -313,6 +358,7 @@ export function adminPage(ctx) {
             h('div', { class: 'printer-card__info' },
               h('span', { class: 'strong' }, `${state.label} · ${p.last_heartbeat_at ? `seen ${timeAgo(p.last_heartbeat_at)}` : 'never seen'}`),
               h('span', null, p.model),
+              h('span', null, printSettingsText(p)),
               h('span', null, quietHoursText(p)),
               h('span', null, ownerOf(p.id) ? `Owner: ${ownerOf(p.id).name}` : 'No owner'),
               p.error && h('span', { class: 'printer-card__error' }, `ERROR: ${p.error.toUpperCase()}`),
@@ -486,11 +532,55 @@ export function adminPage(ctx) {
           : 'Nobody is on this printer yet.')));
     }
 
+    /** Paper width, template and dithering: how the server renders this printer's messages. */
+    const printEl = h('div');
+    let printError = '';
+    let printSaved = '';
+
+    function paintPrint() {
+      const p = st.printers.find((x) => x.id === printer.id) ?? printer;
+      const width = h('select', { id: 'print-width', class: 'input' },
+        PAPER_WIDTHS.map(([w, label]) => h('option', { value: w }, label)));
+      width.value = String(p.paper_width);
+      const templates = TEMPLATES.includes(p.template) ? TEMPLATES : [p.template, ...TEMPLATES];
+      const template = h('select', { id: 'print-template', class: 'input' },
+        templates.map((t) => h('option', { value: t }, t)));
+      template.value = p.template;
+      const dither = h('input', { type: 'checkbox', id: 'print-dither', checked: p.dithering });
+      const submit = h('button', { type: 'submit', class: 'btn btn--solid btn--sm' }, 'Save');
+
+      async function onSubmit(event) {
+        event.preventDefault();
+        submit.disabled = true;
+        printError = '';
+        printSaved = '';
+        try {
+          await api.adminUpdatePrinter(p.id, { paper_width: Number(width.value), template: template.value, dithering: dither.checked });
+          await loadCore();
+          printSaved = 'Saved. New messages use it.';
+        } catch (err) {
+          printError = err.message;
+        }
+        paintPrint();
+      }
+
+      fill(printEl, paneSection('Printing',
+        h('p', { class: 'tool__lede' }, 'How the server draws this printer’s receipts. The width must match the paper in the printer.'),
+        h('form', { class: 'tool__form', onSubmit },
+          h('div', { class: 'field' }, h('label', { class: 'field__label', for: width.id }, 'Paper width'), width),
+          h('div', { class: 'field' }, h('label', { class: 'field__label', for: template.id }, 'Template'), template),
+          h('label', { class: 'check' }, dither, 'Dithering (smoother greys; off for crisp text only)'),
+          h('p', { class: 'field__hint' }, 'Messages already rendered and waiting to print keep their old layout.'),
+          h('div', { class: 'tool__actions' }, submit, printSaved && h('span', { class: 'muted small', role: 'status' }, printSaved)),
+          h('p', { class: 'form-error', role: 'alert' }, printError))));
+    }
+
     openPane({
       title: printer.recipient_name,
       render(body) {
         fill(body,
           ownerEl,
+          printEl,
           paneSection('Quiet hours', quietHoursForm(printer, {
             save: (b) => api.adminSetQuietHours(printer.id, b),
             clear: () => api.adminClearQuietHours(printer.id),
@@ -502,6 +592,7 @@ export function adminPage(ctx) {
             revoke: (tokenId) => api.adminRevokeJoinToken(printer.id, tokenId),
           })));
         paintOwner();
+        paintPrint();
       },
     });
   }
@@ -722,17 +813,19 @@ export function adminPage(ctx) {
 
   async function loadCore() {
     try {
-      const [printers, users, waiting, review, queue] = await Promise.all([
+      const [printers, users, waiting, toRender, review, queue] = await Promise.all([
         fetchAll(api.adminPrinters),
         fetchAll(api.adminUsers),
-        fetchAll(api.adminMessages, { status: 'awaiting_approval', order: 'asc' }),
-        fetchAll(api.adminMessages, { status: 'awaiting_review' }),
-        fetchAll(api.adminMessages, { status: 'pending,claimed,processed' }),
+        fetchAll(api.adminMessages, { status: 'reviewed', order: 'asc' }),
+        fetchAll(api.adminMessages, { status: 'submitted' }),
+        fetchAll(api.adminMessages, { status: 'rendered' }),
+        fetchAll(api.adminMessages, { status: 'pending,claimed' }),
       ]);
       if (destroyed) return;
       st.printers = printers;
       st.users = users;
       st.waiting = waiting;
+      st.renderCount = toRender.length;
       st.reviewCount = review.length;
       st.queueCount = queue.length;
       st.error = null;
