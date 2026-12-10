@@ -186,11 +186,11 @@ func (s *Service) GetRenderForSender(ctx context.Context, id, senderID uuid.UUID
 }
 
 func (s *Service) Approve(ctx context.Context, id uuid.UUID) (*Message, error) {
-	return s.store.TransitionStatus(ctx, id, StatusReviewed, StatusPending)
+	return s.store.TransitionStatus(ctx, id, StatusAwaitingApproval, StatusPending)
 }
 
 func (s *Service) Reject(ctx context.Context, id uuid.UUID) (*Message, error) {
-	return s.store.TransitionStatus(ctx, id, StatusReviewed, StatusRejected)
+	return s.store.TransitionStatus(ctx, id, StatusAwaitingApproval, StatusRejected)
 }
 
 func (s *Service) Requeue(ctx context.Context, id uuid.UUID) (*Message, error) {
@@ -334,7 +334,7 @@ func (s *Service) review(ctx context.Context, msg *Message) error {
 	}
 
 	flags := moderation.CheckRules(msg.Content)
-	to := StatusReviewed
+	to := StatusAwaitingApproval
 	if len(flags) == 0 {
 		classifyCtx, cancel := context.WithTimeout(ctx, llmClassifierTimeout)
 		res, err := s.classifier.Classify(classifyCtx, msg.Content)

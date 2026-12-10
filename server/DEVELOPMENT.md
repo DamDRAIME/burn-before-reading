@@ -25,7 +25,7 @@ Wipes all data and inserts four printers, seven users, three join tokens and sam
 psql "$DATABASE_URL" -f migrations/seed.sql
 ```
 
-A seed file can't hold images, so every message that still has to be printed is seeded as `submitted`, and the API renders it as soon as it starts: within a few seconds, admin and already-approved messages are `pending`, the rest go through the automated review, and 7 messages flagged by different [rules](ARCHITECTURE.md#moderation) wait in `reviewed` with their images, across the four printers' templates and both paper widths. Printed, rejected and failed messages have no image. Without a renderer the messages stay `submitted`.
+A seed file can't hold images, so every message that still has to be printed is seeded as `submitted`, and the API renders it as soon as it starts: within a few seconds, admin and already-approved messages are `pending`, the rest go through the automated review, and 7 messages flagged by different [rules](ARCHITECTURE.md#moderation) wait in `awaiting_approval` with their images, across the four printers' templates and both paper widths. Printed, rejected and failed messages have no image. Without a renderer the messages stay `submitted`.
 
 The seeded printers and users have fixed, readable dev tokens. They must never be used outside development.
 
@@ -102,9 +102,9 @@ curl -s -X POST localhost:8080/api/v1/user/messages -H 'Authorization: Bearer bb
   -H 'Content-Type: application/json' -d '{"printer_id":"11111111-1111-1111-1111-111111111111","content":"Hello!"}' | jq
 ```
 
-Moderate it as an admin. Within a second or two it is rendered (`submitted` → `rendered`) and reviewed: "Hello!" goes to `pending`, while a message that a rule or the classifier flags (try `"Check https://example.com"`) lands in `reviewed` with its flags. Look at its receipt, then approve it:
+Moderate it as an admin. Within a second or two it is rendered (`submitted` → `rendered`) and reviewed: "Hello!" goes to `pending`, while a message that a rule or the classifier flags (try `"Check https://example.com"`) lands in `awaiting_approval` with its flags. Look at its receipt, then approve it:
 ```shell
-curl -s 'localhost:8080/api/v1/admin/messages?status=reviewed' -H 'Authorization: Bearer bbr_session_dev_dave' | jq
+curl -s 'localhost:8080/api/v1/admin/messages?status=awaiting_approval' -H 'Authorization: Bearer bbr_session_dev_dave' | jq
 curl -s localhost:8080/api/v1/admin/messages/<id>/image -H 'Authorization: Bearer bbr_session_dev_dave' -o receipt.png
 curl -s -X PATCH localhost:8080/api/v1/admin/messages/<id>/approve -H 'Authorization: Bearer bbr_session_dev_dave' | jq
 ```

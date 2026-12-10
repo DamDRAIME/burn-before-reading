@@ -83,8 +83,8 @@ INSERT INTO printer_join_tokens (id, printer_id, created_by, used_by, token_hash
 -- Every web message targets a printer its sender is linked to in user_printers.
 -- Admin messages skip moderation (moderated_at NULL) and may target any printer.
 -- Timestamps follow the status lifecycle:
---   web:   submitted -> rendered (rendered_at) -> pending (moderated_at, auto) or reviewed (flagged)
---          reviewed  -> pending or rejected (moderated_at, admin)
+--   web:   submitted -> rendered (rendered_at) -> pending (moderated_at, auto) or awaiting_approval (flagged)
+--          awaiting_approval -> pending or rejected (moderated_at, admin)
 --   admin: submitted -> pending (rendered_at)
 --   pending -> claimed (claimed_at, attempts + 1) -> printed (printed_at)
 --   claimed -> pending (retry, attempts < 3) or failed (attempts >= 3), with last_error set
@@ -93,7 +93,7 @@ INSERT INTO printer_join_tokens (id, printer_id, created_by, used_by, token_hash
 -- No images here: a seed file can't hold the PNGs. So every message that needs one to move on is
 -- seeded as 'submitted', and the render worker renders it as soon as the API starts:
 --   - admin messages, and web messages already moderated (moderated_at set), go straight to pending;
---   - the other web messages go to rendered, then the review worker sends them to pending or reviewed.
+--   - the other web messages go to rendered, then the review worker sends them to pending or awaiting_approval.
 -- Without a renderer (RENDER_CHROME_URL unset) they stay submitted.
 -- Printed, rejected and failed messages have no image either: their image route answers 404.
 -- No claimed message: claim one with a printer token (POST /printer/messages/oldest/claim).
@@ -106,7 +106,7 @@ INSERT INTO messages (sender_id, sender_ip, source, content, status, created_at,
     ('aaaaaaaa-0000-0000-0000-000000000006', '203.0.113.31',  'web', E'Hi Alice & Dave!\nThanks for having me', 'submitted', NOW() - INTERVAL '6 minutes', '11111111-1111-1111-1111-111111111111'),
     ('aaaaaaaa-0000-0000-0000-000000000003', '198.51.100.21', 'web', 'Lunch on Friday?',              'submitted', NOW() - INTERVAL '2 minutes', '44444444-4444-4444-4444-444444444444');
 
--- submitted, flagged by the moderation rules once rendered (a link, shouting): they end up reviewed,
+-- submitted, flagged by the moderation rules once rendered (a link, shouting): they end up awaiting_approval,
 -- waiting for an admin to approve or reject them, with their image to look at
 INSERT INTO messages (sender_id, sender_ip, source, content, status, created_at, printer_id) VALUES
     ('aaaaaaaa-0000-0000-0000-000000000002', '203.0.113.37',  'web', 'Holiday photos: https://example.com/album', 'submitted', NOW() - INTERVAL '4 minutes', '11111111-1111-1111-1111-111111111111'),

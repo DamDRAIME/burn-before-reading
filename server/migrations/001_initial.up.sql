@@ -171,7 +171,7 @@ CREATE TABLE messages (
         status IN (
             'submitted',
             'rendered',
-            'reviewed',
+            'awaiting_approval',
             'pending',
             'claimed',
             'printed',
@@ -213,7 +213,7 @@ CREATE INDEX idx_messages_awaiting_review
 
 CREATE INDEX idx_messages_awaiting_approval
     ON messages (created_at)
-    WHERE status = 'reviewed';
+    WHERE status = 'awaiting_approval';
 
 CREATE INDEX idx_messages_sender
     ON messages (sender_id, sequence_number);

@@ -37,11 +37,11 @@ type transition struct {
 // transitionSetFragment maps a status transition (from -> to) to a SET fragment.
 // Column names can't be bound as query parameters, so they come only from this fixed map.
 var transitionSetFragment = map[transition]string{
-	{messages.StatusRendered, messages.StatusPending}:  "moderated_at = NOW(), moderated_by = 'admin'",
-	{messages.StatusRendered, messages.StatusRejected}: "moderated_at = NOW(), moderated_by = 'admin'",
-	{messages.StatusReviewed, messages.StatusPending}:  "moderated_at = NOW(), moderated_by = 'admin'",
-	{messages.StatusReviewed, messages.StatusRejected}: "moderated_at = NOW(), moderated_by = 'admin'",
-	{messages.StatusClaimed, messages.StatusPrinted}:   "printed_at = NOW()",
+	{messages.StatusRendered, messages.StatusPending}:          "moderated_at = NOW(), moderated_by = 'admin'",
+	{messages.StatusRendered, messages.StatusRejected}:         "moderated_at = NOW(), moderated_by = 'admin'",
+	{messages.StatusAwaitingApproval, messages.StatusPending}:  "moderated_at = NOW(), moderated_by = 'admin'",
+	{messages.StatusAwaitingApproval, messages.StatusRejected}: "moderated_at = NOW(), moderated_by = 'admin'",
+	{messages.StatusClaimed, messages.StatusPrinted}:           "printed_at = NOW()",
 	// submitted → rendered: set by the render worker directly via SaveRender
 	// pending → claimed: set by the claim endpoint directly > ClaimOldest
 	// failed  → pending (requeue): nothing
