@@ -46,6 +46,9 @@ var _ printers.Store = (*PrinterStore)(nil)
 const printerColumns = `
 	id,
 	model,
+	paper_width,
+	template,
+	dithering,
 	recipient_name,
 	quiet_start,
 	quiet_end,
@@ -63,6 +66,9 @@ func scanPrinter(row pgx.Row) (printers.Printer, error) {
 	err := row.Scan(
 		&p.ID,
 		&p.Model,
+		&p.PaperWidth,
+		&p.Template,
+		&p.Dithering,
 		&p.RecipientName,
 		&quietStart,
 		&quietEnd,
@@ -83,8 +89,11 @@ func (s *PrinterStore) Create(ctx context.Context, params printers.CreateParams)
 
 	row := s.pool.QueryRow(
 		ctx,
-		`INSERT INTO printers (model, recipient_name, quiet_start, quiet_end, timezone, token_hash) VALUES ($1, $2, $3, $4, $5, $6) RETURNING `+printerColumns,
+		`INSERT INTO printers (model, paper_width, template, dithering, recipient_name, quiet_start, quiet_end, timezone, token_hash) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING `+printerColumns,
 		params.Model,
+		params.PaperWidth,
+		params.Template,
+		params.Dithering,
 		params.RecipientName,
 		toPgTime(params.QuietStart),
 		toPgTime(params.QuietEnd),
@@ -230,10 +239,16 @@ func (s *PrinterStore) Update(ctx context.Context, id uuid.UUID, params printers
 		ctx,
 		`UPDATE printers
 		SET model = COALESCE($1, model),
-			recipient_name = COALESCE($2, recipient_name)
-		WHERE id = $3
+			paper_width = COALESCE($2, paper_width),
+			template = COALESCE($3, template),
+			dithering = COALESCE($4, dithering),
+			recipient_name = COALESCE($5, recipient_name)
+		WHERE id = $6
 		RETURNING `+printerColumns,
 		params.Model,
+		params.PaperWidth,
+		params.Template,
+		params.Dithering,
 		params.RecipientName,
 		id,
 	)
@@ -257,7 +272,7 @@ func (s *PrinterStore) SetQuietHours(ctx context.Context, id uuid.UUID, params p
 		`UPDATE printers
 		SET quiet_start = $1,
 			quiet_end = $2,
-			timezone = $3
+			timezone = COALESCE($3, timezone)
 		WHERE id = $4
 		RETURNING `+printerColumns,
 		toPgTime(params.QuietStart),

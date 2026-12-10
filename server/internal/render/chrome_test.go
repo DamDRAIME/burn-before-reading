@@ -52,9 +52,9 @@ func TestRenderEveryTemplate(t *testing.T) {
 				t.Errorf("%s at %d: %v", name, width, err)
 				continue
 			}
-			t.Logf("%s at %d: %dx%d, %d bytes, %s", name, width, res.Width, res.Height, len(res.PNG), time.Since(start).Round(time.Millisecond))
+			t.Logf("%s at %d: %dx%d, %d bytes, %s", name, width, res.Width, res.Height, len(res.Image), time.Since(start).Round(time.Millisecond))
 
-			img, err := png.Decode(bytes.NewReader(res.PNG))
+			img, err := png.Decode(bytes.NewReader(res.Image))
 			if err != nil {
 				t.Errorf("%s at %d: %v", name, width, err)
 				continue
@@ -67,7 +67,7 @@ func TestRenderEveryTemplate(t *testing.T) {
 			}
 			if out != "" {
 				file := filepath.Join(out, name+"-"+strconv.Itoa(width)+".png")
-				if err := os.WriteFile(file, res.PNG, 0o644); err != nil {
+				if err := os.WriteFile(file, res.Image, 0o644); err != nil {
 					t.Error(err)
 				}
 			}
@@ -104,7 +104,7 @@ func TestRenderLoadsFonts(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", template, err)
 		}
-		img, _ := png.Decode(bytes.NewReader(res.PNG))
+		img, _ := png.Decode(bytes.NewReader(res.Image))
 		n := 0
 		for x := 0; x < img.Bounds().Dx(); x++ {
 			if r, _, _, _ := img.At(x, 10).RGBA(); r == 0 {
@@ -141,7 +141,7 @@ func TestRenderPageIsSandboxed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	img, _ := png.Decode(bytes.NewReader(res.PNG))
+	img, _ := png.Decode(bytes.NewReader(res.Image))
 	// The script must not have run: the far right of the page stays white.
 	if r, _, _, _ := img.At(570, 205).RGBA(); r == 0 {
 		t.Error("the page's script ran")

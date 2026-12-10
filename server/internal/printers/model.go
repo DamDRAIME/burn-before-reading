@@ -9,7 +9,10 @@ import (
 type Printer struct {
 	ID uuid.UUID
 
-	Model string
+	Model      string
+	PaperWidth int
+	Template   string
+	Dithering  bool
 
 	RecipientName string
 

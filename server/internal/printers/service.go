@@ -3,6 +3,8 @@ package printers
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -14,6 +16,11 @@ import (
 var (
 	ErrEmptyModel   = errors.New("model cannot be empty")
 	ErrModelTooLong = errors.New("model exceeds maximum length")
+
+	ErrInvalidPaperWidth = errors.New("paper width must be 384, 512 or 576 dots")
+
+	ErrEmptyTemplate   = errors.New("template cannot be empty")
+	ErrInvalidTemplate = errors.New("template not available for the given paper width")
 
 	ErrEmptyRecipientName   = errors.New("recipient name cannot be empty")
 	ErrRecipientNameTooLong = errors.New("recipient name exceeds maximum length")
@@ -27,18 +34,26 @@ var (
 	ErrNotFound = errors.New("printer not found")
 )
 
+// PaperWidths are the supported paper widths in dots (same list as printers_paper_width_check).
+var PaperWidths = []int{384, 512, 576}
+
 const (
 	MaxModelLength         = 50
 	MaxRecipientNameLength = 20
 	DefaultTimezone        = "Europe/Brussels"
 )
 
-type Service struct {
-	store Store
+type TemplateLister interface {
+	Templates(width int) []string
 }
 
-func NewService(store Store) *Service {
-	return &Service{store: store}
+type Service struct {
+	store          Store
+	templateLister TemplateLister
+}
+
+func NewService(store Store, templateLister TemplateLister) *Service {
+	return &Service{store: store, templateLister: templateLister}
 }
 
 // -- Methods ----
@@ -47,6 +62,10 @@ func (s *Service) Create(ctx context.Context, params CreateParams) (*Printer, st
 
 	model, err := validate.RequiredString(params.Model, MaxModelLength, ErrEmptyModel, ErrModelTooLong, false)
 	if err != nil {
+		return nil, "", err
+	}
+
+	if err := s.validateRendering(params.PaperWidth, params.Template); err != nil {
 		return nil, "", err
 	}
 
@@ -75,6 +94,9 @@ func (s *Service) Create(ctx context.Context, params CreateParams) (*Printer, st
 
 	printerParams := CreateParams{
 		Model:         model,
+		PaperWidth:    params.PaperWidth,
+		Template:      params.Template,
+		Dithering:     params.Dithering,
 		RecipientName: recipientName,
 		QuietStart:    params.QuietStart,
 		QuietEnd:      params.QuietEnd,
@@ -135,8 +157,29 @@ func (s *Service) Update(ctx context.Context, id uuid.UUID, params UpdateParams)
 		return nil, err
 	}
 
+	if params.PaperWidth != nil || params.Template != nil {
+		current, err := s.store.Get(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		width := current.PaperWidth
+		if params.PaperWidth != nil {
+			width = *params.PaperWidth
+		}
+		template := current.Template
+		if params.Template != nil {
+			template = *params.Template
+		}
+		if err := s.validateRendering(width, template); err != nil {
+			return nil, err
+		}
+	}
+
 	return s.store.Update(ctx, id, UpdateParams{
 		Model:         model,
+		PaperWidth:    params.PaperWidth,
+		Template:      params.Template,
+		Dithering:     params.Dithering,
 		RecipientName: recipientName,
 	})
 }
@@ -194,4 +237,21 @@ func (s *Service) RotateToken(ctx context.Context, id uuid.UUID) (string, error)
 	}
 
 	return token, nil
+}
+
+// -- Helper Functions --
+
+// validateRendering checks a paper width and a template together: a template can exist for one width only.
+func (s *Service) validateRendering(width int, template string) error {
+	if !slices.Contains(PaperWidths, width) {
+		return ErrInvalidPaperWidth
+	}
+	if template == "" {
+		return ErrEmptyTemplate
+	}
+	available := s.templateLister.Templates(width)
+	if !slices.Contains(available, template) {
+		return fmt.Errorf("%w: expected one of %s", ErrInvalidTemplate, strings.Join(available, ", "))
+	}
+	return nil
 }

@@ -14,6 +14,7 @@ import (
 
 	"bbr/internal/moderation"
 	"bbr/internal/printers"
+	"bbr/internal/render"
 	"bbr/internal/validate"
 )
 
@@ -36,6 +37,7 @@ const (
 	MaxContentLength     = 500
 	ContentAllowNewLines = true
 	ContentMaxNewLines   = 10
+	renderTimeout        = 30 * time.Second
 	llmClassifierTimeout = 30 * time.Second
 )
 
@@ -47,6 +49,10 @@ type PrinterAccessChecker interface {
 	CanSend(ctx context.Context, userID, printerID uuid.UUID) (bool, error)
 }
 
+type Renderer interface {
+	Render(ctx context.Context, params render.Params) (render.Result, error)
+}
+
 type Classifier interface {
 	Classify(ctx context.Context, content string) (moderation.LLMResult, error)
 }
@@ -55,19 +61,23 @@ type Service struct {
 	store             Store
 	printers          PrinterGetter
 	access            PrinterAccessChecker
+	renderer          Renderer
+	renderWake        chan struct{}
 	moderationEnabled atomic.Bool
 	classifier        Classifier
 	reviewWake        chan struct{}
 	now               func() time.Time
 }
 
-func NewService(store Store, printers PrinterGetter, access PrinterAccessChecker, classifier Classifier) *Service {
+func NewService(store Store, printers PrinterGetter, access PrinterAccessChecker, renderer Renderer, classifier Classifier) *Service {
 	s := Service{
 		store:      store,
 		printers:   printers,
 		access:     access,
+		renderer:   renderer,
 		classifier: classifier,
-		reviewWake: make(chan struct{}, 1), // buffered: Submit never waits on it
+		renderWake: make(chan struct{}, 1), // buffered: Submit never waits on it
+		reviewWake: make(chan struct{}, 1), // idem
 		now:        time.Now,
 	}
 	s.moderationEnabled.Store(true)
@@ -105,11 +115,6 @@ func (s *Service) Submit(ctx context.Context, params SubmitParams) (*Message, er
 		return nil, err
 	}
 
-	status := StatusAwaitingReview
-	if params.Source == SourceAdmin {
-		status = StatusPending
-	}
-
 	messageParams := CreateParams{
 		PrinterID:      params.PrinterID,
 		SenderID:       params.SenderID,
@@ -117,7 +122,7 @@ func (s *Service) Submit(ctx context.Context, params SubmitParams) (*Message, er
 		SenderLocation: params.SenderLocation,
 		Source:         params.Source,
 		Content:        content,
-		Status:         status,
+		Status:         StatusSubmitted,
 	}
 
 	msg, err := s.store.Create(ctx, messageParams)
@@ -125,13 +130,7 @@ func (s *Service) Submit(ctx context.Context, params SubmitParams) (*Message, er
 		return nil, err
 	}
 
-	// Wake up the Review Worker
-	if msg.Status == StatusAwaitingReview {
-		select {
-		case s.reviewWake <- struct{}{}:
-		default:
-		}
-	}
+	wakeUp(s.renderWake)
 
 	return msg, nil
 }
@@ -178,24 +177,40 @@ func (s *Service) List(ctx context.Context, senderID *uuid.UUID, rawStatuses []s
 	})
 }
 
+func (s *Service) GetRender(ctx context.Context, id uuid.UUID) (*Render, error) {
+	return s.store.GetRender(ctx, id)
+}
+
+func (s *Service) GetRenderForSender(ctx context.Context, id, senderID uuid.UUID) (*Render, error) {
+	return s.store.GetRenderForSender(ctx, id, senderID)
+}
+
 func (s *Service) Approve(ctx context.Context, id uuid.UUID) (*Message, error) {
-	return s.store.TransitionStatus(ctx, id, StatusAwaitingApproval, StatusPending)
+	return s.store.TransitionStatus(ctx, id, StatusReviewed, StatusPending)
 }
 
 func (s *Service) Reject(ctx context.Context, id uuid.UUID) (*Message, error) {
-	return s.store.TransitionStatus(ctx, id, StatusAwaitingApproval, StatusRejected)
+	return s.store.TransitionStatus(ctx, id, StatusReviewed, StatusRejected)
 }
 
 func (s *Service) Requeue(ctx context.Context, id uuid.UUID) (*Message, error) {
+	_, err := s.store.GetRender(ctx, id)
+	if errors.Is(err, ErrNotFound) {
+		msg, err := s.store.TransitionStatus(ctx, id, StatusFailed, StatusSubmitted)
+		if err != nil {
+			return nil, err
+		}
+		wakeUp(s.renderWake)
+		return msg, nil
+	}
+	if err != nil {
+		return nil, err
+	}
 	return s.store.TransitionStatus(ctx, id, StatusFailed, StatusPending)
 }
 
-func (s *Service) MarkAsProcessed(ctx context.Context, id, printerID uuid.UUID) (*Message, error) {
-	return s.store.TransitionStatusForPrinter(ctx, id, StatusClaimed, StatusProcessed, printerID)
-}
-
 func (s *Service) MarkAsPrinted(ctx context.Context, id, printerID uuid.UUID) (*Message, error) {
-	return s.store.TransitionStatusForPrinter(ctx, id, StatusProcessed, StatusPrinted, printerID)
+	return s.store.TransitionStatusForPrinter(ctx, id, StatusClaimed, StatusPrinted, printerID)
 }
 
 func (s *Service) MarkAsFailed(ctx context.Context, id, printerID uuid.UUID, errorMsg string) (*Message, error) {
@@ -203,14 +218,14 @@ func (s *Service) MarkAsFailed(ctx context.Context, id, printerID uuid.UUID, err
 	return s.store.MarkAsFailed(ctx, id, printerID, errorMsg)
 }
 
-func (s *Service) ClaimOldest(ctx context.Context, printerID uuid.UUID) (*Message, error) {
+func (s *Service) ClaimOldest(ctx context.Context, printerID uuid.UUID) (*Message, []byte, error) {
 	p, err := s.printers.Get(ctx, printerID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	if p.InQuietHours(s.now()) {
-		return nil, ErrInQuietHours
+		return nil, nil, ErrInQuietHours
 	}
 	return s.store.ClaimOldest(ctx, printerID)
 }
@@ -244,6 +259,68 @@ func (s *Service) RunClaimReaper(ctx context.Context, claimTimeout, interval tim
 	}
 }
 
+// -- Render related ----
+
+func (s *Service) render(ctx context.Context, msg *Message) error {
+	p, err := s.printers.Get(ctx, msg.PrinterID)
+	if err != nil {
+		return err
+	}
+	tz := printers.DefaultTimezone
+	if p.Timezone != nil {
+		tz = *p.Timezone
+	}
+	location := ""
+	if msg.SenderLocation != nil {
+		location = *msg.SenderLocation
+	}
+
+	renderCtx, cancel := context.WithTimeout(ctx, renderTimeout)
+	res, err := s.renderer.Render(renderCtx, render.Params{
+		MessageID: msg.ID, SequenceNumber: msg.SequenceNumber,
+		Content: msg.Content, Sender: msg.SenderName, Location: location, CreatedAt: msg.CreatedAt,
+		Template: p.Template, Width: p.PaperWidth, Dithering: p.Dithering, Timezone: tz,
+	})
+	cancel()
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err() // shutting down: the message stays submitted and is rendered after the restart
+		}
+		if isPermanentRenderError(err) {
+			errMsg := validate.ErrorText("render: "+err.Error(), validate.MaxErrorTextLength)
+			err = s.store.FailRender(ctx, msg.ID, errMsg)
+			if errors.Is(err, ErrInvalidStatus) {
+				return nil
+			}
+			return err
+		}
+		return err // browser down: stays submitted, retried at the next tick
+	}
+
+	to := StatusRendered
+	if msg.Source == SourceAdmin || msg.ModeratedAt != nil { // admin message, or already moderated (re-render)
+		to = StatusPending
+	}
+	err = s.store.SaveRender(ctx, msg.ID, Render{Image: res.Image, Width: res.Width, Template: p.Template}, to)
+	if errors.Is(err, ErrInvalidStatus) {
+		return nil // the message was rejected meanwhile (sender lost printer access)
+	}
+	if err != nil {
+		return err
+	}
+	if to == StatusRendered {
+		wakeUp(s.reviewWake)
+	}
+	return nil
+}
+
+// isPermanentRenderError reports whether rendering this message again would fail the same way.
+// Anything else (the browser is down or slow) is worth retrying.
+func isPermanentRenderError(err error) bool {
+	return errors.Is(err, render.ErrUnknownTemplate) || errors.Is(err, render.ErrInvalidWidth) ||
+		errors.Is(err, render.ErrInvalidTimezone) || errors.Is(err, render.ErrPageTooTall)
+}
+
 // -- Review related ----
 
 func (s *Service) review(ctx context.Context, msg *Message) error {
@@ -257,7 +334,7 @@ func (s *Service) review(ctx context.Context, msg *Message) error {
 	}
 
 	flags := moderation.CheckRules(msg.Content)
-	to := StatusAwaitingApproval
+	to := StatusReviewed
 	if len(flags) == 0 {
 		classifyCtx, cancel := context.WithTimeout(ctx, llmClassifierTimeout)
 		res, err := s.classifier.Classify(classifyCtx, msg.Content)
@@ -265,8 +342,7 @@ func (s *Service) review(ctx context.Context, msg *Message) error {
 
 		if err != nil {
 			if ctx.Err() != nil {
-				// Shutting down, not a classifier failure: leave the message in awaiting_review so the next start
-				// reviews it again.
+				// Shutting down: leave the message in current status so that it can be picked up again.
 				return ctx.Err()
 			}
 			if errors.Is(err, context.DeadlineExceeded) {
@@ -289,53 +365,43 @@ func (s *Service) review(ctx context.Context, msg *Message) error {
 
 func (s *Service) SetModerationEnabled(ctx context.Context, enabled bool) {
 	s.moderationEnabled.Store(enabled)
-
-	// Wake up the Review Worker
-	select {
-	case s.reviewWake <- struct{}{}:
-	default:
-	}
+	wakeUp(s.reviewWake)
 }
 
 func (s *Service) ModerationEnabled() bool {
 	return s.moderationEnabled.Load()
 }
 
-// -- Automated review ----
+// -- Worker Helpers ----
 
-// RunReviewWorker moves web messages out of awaiting_review by running the
-// moderation rules and the classifier on them. It drains the queue once at
-// startup (messages left over from a restart), then again whenever Submit
-// signals reviewWake or interval passes, until ctx is cancelled.
-func (s *Service) RunReviewWorker(ctx context.Context, interval time.Duration, logger *slog.Logger) {
+// runQueueWorker drains a queue at startup, then whenever wake fires or interval passes.
+func runQueueWorker(ctx context.Context, wake <-chan struct{}, interval time.Duration, drain func(context.Context)) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-
 	for {
-		s.drainReviewQueue(ctx, logger)
-
+		drain(ctx)
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C: // safety net, e.g. a wake-up was missed
-		case <-s.reviewWake: // a new message was submitted
+		case <-wake:
 		}
 	}
 }
 
-// drainReviewQueue reviews awaiting_review messages oldest first until none
+// drainQueue handles messages with the given status oldest first until none
 // are left. It stops at the first store error, so a database outage doesn't
 // become a tight retry loop; the next wake-up or tick tries again.
-func (s *Service) drainReviewQueue(ctx context.Context, logger *slog.Logger) {
+func (s *Service) drainQueue(ctx context.Context, status Status, handle func(context.Context, *Message) error, logger *slog.Logger) {
 	for ctx.Err() == nil {
 		next, err := s.store.List(ctx, ListParams{
-			Statuses: []Status{StatusAwaitingReview},
+			Statuses: []Status{status},
 			Order:    OrderAscending,
 			Limit:    1,
 		})
 		if err != nil {
 			if ctx.Err() == nil { // don't log the cancellation itself on shutdown
-				logger.Error("list messages awaiting review", "error", err)
+				logger.Error("drain queue for message with status", "status", status, "error", err)
 			}
 			return
 		}
@@ -343,11 +409,52 @@ func (s *Service) drainReviewQueue(ctx context.Context, logger *slog.Logger) {
 			return // queue empty
 		}
 
-		if err := s.review(ctx, next[0]); err != nil {
+		if err := handle(ctx, next[0]); err != nil {
 			if ctx.Err() == nil { // don't log the cancellation itself on shutdown
-				logger.Error("review message", "id", next[0].ID, "error", err)
+				logger.Error("worker handling message", "id", next[0].ID, "status", status, "error", err)
 			}
 			return
 		}
 	}
+}
+
+// wakeUp signals a worker without ever blocking (the channel has room for one signal).
+func wakeUp(ch chan struct{}) {
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
+}
+
+// -- Rendering ----
+
+// RunRenderWorker renders submitted messages. It drains the queue once at
+// startup (messages left over from a restart), then again whenever render
+// or SetModerationEnabled signals renderWake or interval passes, until ctx is cancelled.
+func (s *Service) RunRenderWorker(ctx context.Context, interval time.Duration, logger *slog.Logger) {
+	runQueueWorker(ctx, s.renderWake, interval, func(ctx context.Context) {
+		s.drainRenderQueue(ctx, logger)
+	})
+}
+
+// drainRenderQueue renders submitted messages.
+func (s *Service) drainRenderQueue(ctx context.Context, logger *slog.Logger) {
+	s.drainQueue(ctx, StatusSubmitted, s.render, logger)
+}
+
+// -- Automated review ----
+
+// RunReviewWorker processes web messages (already rendered) by running the
+// moderation rules and the classifier on them. It drains the queue once at
+// startup (messages left over from a restart), then again whenever Submit
+// signals reviewWake or interval passes, until ctx is cancelled.
+func (s *Service) RunReviewWorker(ctx context.Context, interval time.Duration, logger *slog.Logger) {
+	runQueueWorker(ctx, s.reviewWake, interval, func(ctx context.Context) {
+		s.drainReviewQueue(ctx, logger)
+	})
+}
+
+// drainReviewQueue reviews rendered messages.
+func (s *Service) drainReviewQueue(ctx context.Context, logger *slog.Logger) {
+	s.drainQueue(ctx, StatusRendered, s.review, logger)
 }

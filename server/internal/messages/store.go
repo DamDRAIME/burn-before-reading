@@ -20,13 +20,21 @@ type Store interface {
 
 	TransitionStatusForPrinter(ctx context.Context, id uuid.UUID, from, to Status, printerID uuid.UUID) (*Message, error)
 
+	SaveRender(ctx context.Context, id uuid.UUID, img Render, to Status) error
+
+	FailRender(ctx context.Context, id uuid.UUID, errMsg string) error
+
+	GetRender(ctx context.Context, id uuid.UUID) (*Render, error)
+
+	GetRenderForSender(ctx context.Context, id, senderID uuid.UUID) (*Render, error)
+
 	ApplyReview(ctx context.Context, id uuid.UUID, to Status, flags []moderation.Flag) (*Message, error)
 
 	List(ctx context.Context, params ListParams) ([]*Message, error)
 
 	MarkAsFailed(ctx context.Context, id, printerID uuid.UUID, errMsg string) (*Message, error)
 
-	ClaimOldest(ctx context.Context, printerID uuid.UUID) (*Message, error)
+	ClaimOldest(ctx context.Context, printerID uuid.UUID) (*Message, []byte, error)
 
 	ReleaseStaleClaims(ctx context.Context, timeout time.Duration) (int64, error)
 }
@@ -47,4 +55,10 @@ type ListParams struct {
 	Order    Order
 	Limit    int
 	Offset   int
+}
+
+type Render struct {
+	Image    []byte
+	Width    int
+	Template string
 }

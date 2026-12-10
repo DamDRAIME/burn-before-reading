@@ -13,13 +13,15 @@ TRUNCATE messages, user_sessions, user_printers, users, printers, printer_join_t
 --   Alice: no quiet hours, so claims always work (use it to test the printer flow)
 --   Bob:   overnight quiet hours (22:00-07:00, crosses midnight)
 --   Carol: same-day quiet hours (12:00-13:00), silent for two weeks and reporting an error
+-- Rendering: each printer uses another template, so the render worker exercises several;
+-- Marc's printer takes 58 mm paper (384 dots), Carol's prints without dithering.
 -- token_hash is sha256('bbr_printer_dev_<name>')
 
-INSERT INTO printers (id, model, recipient_name, quiet_start, quiet_end, timezone, error, created_at, last_heartbeat_at, token_hash) VALUES
-    ('11111111-1111-1111-1111-111111111111', 'Epson TM-T20III', 'Alice and Dave', NULL,    NULL,   NULL, NULL,        NOW() - INTERVAL '30 days', NOW() - INTERVAL '10 seconds', sha256('bbr_printer_dev_alice')),
-    ('22222222-2222-2222-2222-222222222222', 'Epson TM-T20III', 'Eve Office',           '22:00', '07:00', 'Europe/Brussels', NULL,        NOW() - INTERVAL '20 days', NOW() - INTERVAL '8 hours',    sha256('bbr_printer_dev_bob')),
-    ('33333333-3333-3333-3333-333333333333', 'Star TSP143',     'Frank',         '12:00', '13:00', 'Europe/Brussels', 'paper jam', NOW() - INTERVAL '60 days', NOW() - INTERVAL '14 days',    sha256('bbr_printer_dev_carol')),
-    ('44444444-4444-4444-4444-444444444444', 'Rongta RT-20',    'Marc',          '12:00', '13:00', 'Europe/Brussels', NULL,        NOW() - INTERVAL '60 days', NOW() - INTERVAL '14 days',    sha256('bbr_printer_dev_marc'));
+INSERT INTO printers (id, model, paper_width, template, dithering, recipient_name, quiet_start, quiet_end, timezone, error, created_at, last_heartbeat_at, token_hash) VALUES
+    ('11111111-1111-1111-1111-111111111111', 'Epson TM-T20III', 576, 'receipt-short', TRUE,  'Alice and Dave', NULL,    NULL,   NULL, NULL,        NOW() - INTERVAL '30 days', NOW() - INTERVAL '10 seconds', sha256('bbr_printer_dev_alice')),
+    ('22222222-2222-2222-2222-222222222222', 'Epson TM-T20III', 576, 'classic',       TRUE,  'Eve Office',           '22:00', '07:00', 'Europe/Brussels', NULL,        NOW() - INTERVAL '20 days', NOW() - INTERVAL '8 hours',    sha256('bbr_printer_dev_bob')),
+    ('33333333-3333-3333-3333-333333333333', 'Star TSP143',     576, 'ticket',        FALSE, 'Frank',         '12:00', '13:00', 'Europe/Brussels', 'paper jam', NOW() - INTERVAL '60 days', NOW() - INTERVAL '14 days',    sha256('bbr_printer_dev_carol')),
+    ('44444444-4444-4444-4444-444444444444', 'Rongta RT-20',    384, 'poster',        TRUE,  'Marc',          '12:00', '13:00', 'Europe/Brussels', NULL,        NOW() - INTERVAL '60 days', NOW() - INTERVAL '14 days',    sha256('bbr_printer_dev_marc'));
 
 -- -- Users ----------------------------------------------------
 --   Dave:  active session, may send to his printer and Marc's printer
@@ -81,55 +83,81 @@ INSERT INTO printer_join_tokens (id, printer_id, created_by, used_by, token_hash
 -- Every web message targets a printer its sender is linked to in user_printers.
 -- Admin messages skip moderation (moderated_at NULL) and may target any printer.
 -- Timestamps follow the status lifecycle:
---   awaiting_approval -> pending (moderated_at) -> claimed (claimed_at) -> processed (processed_at) -> printed (printed_at)
---   awaiting_approval -> rejected (moderated_at)
---   claimed/processed -> pending (retry, attempts < 3) or failed (attempts >= 3), with last_error set
+--   web:   submitted -> rendered (rendered_at) -> pending (moderated_at, auto) or reviewed (flagged)
+--          reviewed  -> pending or rejected (moderated_at, admin)
+--   admin: submitted -> pending (rendered_at)
+--   pending -> claimed (claimed_at, attempts + 1) -> printed (printed_at)
+--   claimed -> pending (retry, attempts < 3) or failed (attempts >= 3), with last_error set
+--   a render that can't succeed (unknown template, page too tall…) -> failed, with last_error set
 --
--- Note: the claimed and processed rows below become stale once they are older than claimTimeout
--- (2 minutes), so the API's claim reaper will release them shortly after it starts.
+-- No images here: a seed file can't hold the PNGs. So every message that needs one to move on is
+-- seeded as 'submitted', and the render worker renders it as soon as the API starts:
+--   - admin messages, and web messages already moderated (moderated_at set), go straight to pending;
+--   - the other web messages go to rendered, then the review worker sends them to pending or reviewed.
+-- Without a renderer (RENDER_CHROME_URL unset) they stay submitted.
+-- Printed, rejected and failed messages have no image either: their image route answers 404.
+-- No claimed message: claim one with a printer token (POST /printer/messages/oldest/claim).
 
--- awaiting_approval: not moderated yet
+-- submitted, not moderated yet: the review worker decides once they are rendered
 INSERT INTO messages (sender_id, sender_ip, source, content, status, created_at, printer_id) VALUES
-    ('aaaaaaaa-0000-0000-0000-000000000001', '203.0.113.10', 'web', 'Happy birthday Alice!',         'awaiting_approval', NOW() - INTERVAL '5 minutes', '11111111-1111-1111-1111-111111111111'),
-    ('aaaaaaaa-0000-0000-0000-000000000002', '203.0.113.11', 'web', 'Can you pick up milk tonight?', 'awaiting_approval', NOW() - INTERVAL '3 minutes', '22222222-2222-2222-2222-222222222222'),
-    ('aaaaaaaa-0000-0000-0000-000000000005', '203.0.113.30',  'web', 'Plant needs watering',          'awaiting_approval', NOW() - INTERVAL '8 minutes', '44444444-4444-4444-4444-444444444444'),
-    ('aaaaaaaa-0000-0000-0000-000000000006', '203.0.113.31',  'web', E'Hi Alice & Dave!\nThanks for having me', 'awaiting_approval', NOW() - INTERVAL '6 minutes', '11111111-1111-1111-1111-111111111111'),
-    ('aaaaaaaa-0000-0000-0000-000000000003', '198.51.100.21', 'web', 'Lunch on Friday?',              'awaiting_approval', NOW() - INTERVAL '2 minutes', '44444444-4444-4444-4444-444444444444');
+    ('aaaaaaaa-0000-0000-0000-000000000001', '203.0.113.10', 'web', 'Happy birthday Alice!',         'submitted', NOW() - INTERVAL '5 minutes', '11111111-1111-1111-1111-111111111111'),
+    ('aaaaaaaa-0000-0000-0000-000000000002', '203.0.113.11', 'web', 'Can you pick up milk tonight?', 'submitted', NOW() - INTERVAL '3 minutes', '22222222-2222-2222-2222-222222222222'),
+    ('aaaaaaaa-0000-0000-0000-000000000005', '203.0.113.30',  'web', 'Plant needs watering',          'submitted', NOW() - INTERVAL '8 minutes', '44444444-4444-4444-4444-444444444444'),
+    ('aaaaaaaa-0000-0000-0000-000000000006', '203.0.113.31',  'web', E'Hi Alice & Dave!\nThanks for having me', 'submitted', NOW() - INTERVAL '6 minutes', '11111111-1111-1111-1111-111111111111'),
+    ('aaaaaaaa-0000-0000-0000-000000000003', '198.51.100.21', 'web', 'Lunch on Friday?',              'submitted', NOW() - INTERVAL '2 minutes', '44444444-4444-4444-4444-444444444444');
 
--- pending: approved (or sent by an admin) and waiting in the printer queue (oldest first)
-INSERT INTO messages (sender_id, sender_ip, source, content, status, created_at, moderated_at, printer_id) VALUES
-    ('aaaaaaaa-0000-0000-0000-000000000001', '203.0.113.12', 'web',   'Good morning!',                'pending', NOW() - INTERVAL '40 minutes', NOW() - INTERVAL '38 minutes', '11111111-1111-1111-1111-111111111111'),
-    ('aaaaaaaa-0000-0000-0000-000000000002', '203.0.113.13', 'web',   E'Dinner at 7?\nBring dessert', 'pending', NOW() - INTERVAL '20 minutes', NOW() - INTERVAL '19 minutes', '11111111-1111-1111-1111-111111111111'),
-    ('aaaaaaaa-0000-0000-0000-000000000007', '127.0.0.1',    'admin', 'Maintenance tonight at 22:00', 'pending', NOW() - INTERVAL '15 minutes', NULL,                         '22222222-2222-2222-2222-222222222222'),
-    ('aaaaaaaa-0000-0000-0000-000000000002', '203.0.113.32', 'web',   'Coffee break?',                'pending', NOW() - INTERVAL '30 minutes', NOW() - INTERVAL '28 minutes', '44444444-4444-4444-4444-444444444444'),
-    ('aaaaaaaa-0000-0000-0000-000000000007', '127.0.0.1',    'admin', 'Paper roll on its way',        'pending', NOW() - INTERVAL '10 minutes', NULL,                         '33333333-3333-3333-3333-333333333333');
+-- submitted, flagged by the moderation rules once rendered (a link, shouting): they end up reviewed,
+-- waiting for an admin to approve or reject them, with their image to look at
+INSERT INTO messages (sender_id, sender_ip, source, content, status, created_at, printer_id) VALUES
+    ('aaaaaaaa-0000-0000-0000-000000000002', '203.0.113.37',  'web', 'Holiday photos: https://example.com/album', 'submitted', NOW() - INTERVAL '4 minutes', '11111111-1111-1111-1111-111111111111'),
+    ('aaaaaaaa-0000-0000-0000-000000000003', '198.51.100.22', 'web', 'WHY IS NOBODY ANSWERING MY MESSAGES',       'submitted', NOW() - INTERVAL '7 minutes', '44444444-4444-4444-4444-444444444444');
 
--- pending (retry): a previous print attempt failed but attempts < 3
-INSERT INTO messages (sender_id, sender_ip, source, content, status, created_at, claimed_at, processed_at, attempts, last_error, printer_id) VALUES
-    ('aaaaaaaa-0000-0000-0000-000000000001', '127.0.0.1', 'admin', 'Retry me please', 'pending', NOW() - INTERVAL '2 hours', NOW() - INTERVAL '1 hour', NOW() - INTERVAL '1 hour', 1, 'printer offline', '11111111-1111-1111-1111-111111111111');
+-- More of them, so the approval queue shows each template and the other rules:
+--   an email address on 576 dots (receipt-short), with the sender's location printed on the receipt;
+--   an IBAN in a long message at the 10-line maximum (a tall receipt; the admin card scrolls);
+--   repeated characters on the ticket template, block characters on the classic template;
+--   a bare link (no "https://") in capitals on the 384-dot poster: under 70% uppercase, so only the link flag.
+INSERT INTO messages (sender_id, sender_ip, sender_location, source, content, status, created_at, printer_id) VALUES
+    ('aaaaaaaa-0000-0000-0000-000000000002', '203.0.113.38',  'Ghent, BE', 'web', 'Write back at eve@example.com, my phone is dead',                    'submitted', NOW() - INTERVAL '9 minutes',  '11111111-1111-1111-1111-111111111111'),
+    ('aaaaaaaa-0000-0000-0000-000000000006', '203.0.113.39',  NULL,        'web', E'Rent reminder for December\n\nPlease transfer to\nBE71 0961 2345 6769\nbefore Friday.\n\nGroceries: 42,50\nInternet: 30\nCleaning: 25\nThanks both!', 'submitted', NOW() - INTERVAL '11 minutes', '11111111-1111-1111-1111-111111111111'),
+    ('aaaaaaaa-0000-0000-0000-000000000003', '198.51.100.23', NULL,        'web', 'Call me back!!!!!!!!!!!!!!!!!!!!',                                    'submitted', NOW() - INTERVAL '12 minutes', '33333333-3333-3333-3333-333333333333'),
+    ('aaaaaaaa-0000-0000-0000-000000000007', '203.0.113.40',  NULL,        'web', E'Office plan:\n┌────┬────┐\n│ me │you │\n└────┴────┘',                 'submitted', NOW() - INTERVAL '13 minutes', '22222222-2222-2222-2222-222222222222'),
+    ('aaaaaaaa-0000-0000-0000-000000000005', '203.0.113.41',  'Lyon, FR',  'web', 'LOOK AT THIS AMAZING DEAL www.example.org/deal',                    'submitted', NOW() - INTERVAL '14 minutes', '44444444-4444-4444-4444-444444444444');
 
--- claimed: picked up by the printer, not processed yet
-INSERT INTO messages (sender_id, sender_ip, source, content, status, created_at, moderated_at, claimed_at, attempts, printer_id) VALUES
-    ('aaaaaaaa-0000-0000-0000-000000000001', '203.0.113.15', 'web', 'See you soon', 'claimed', NOW() - INTERVAL '50 minutes', NOW() - INTERVAL '49 minutes', NOW() - INTERVAL '1 minute', 1, '11111111-1111-1111-1111-111111111111');
+-- submitted, already approved (or sent by an admin): pending once rendered, then printed oldest first
+INSERT INTO messages (sender_id, sender_ip, source, content, status, created_at, moderated_at, moderated_by, printer_id) VALUES
+    ('aaaaaaaa-0000-0000-0000-000000000001', '203.0.113.12', 'web',   'Good morning!',                'submitted', NOW() - INTERVAL '40 minutes', NOW() - INTERVAL '38 minutes', 'auto', '11111111-1111-1111-1111-111111111111'),
+    ('aaaaaaaa-0000-0000-0000-000000000002', '203.0.113.13', 'web',   E'Dinner at 7?\nBring dessert', 'submitted', NOW() - INTERVAL '20 minutes', NOW() - INTERVAL '19 minutes', 'auto', '11111111-1111-1111-1111-111111111111'),
+    ('aaaaaaaa-0000-0000-0000-000000000001', '203.0.113.15', 'web',   'See you soon',                 'submitted', NOW() - INTERVAL '50 minutes', NOW() - INTERVAL '49 minutes', 'admin', '11111111-1111-1111-1111-111111111111'),
+    ('aaaaaaaa-0000-0000-0000-000000000002', '203.0.113.16', 'web',   'Thinking of you',              'submitted', NOW() - INTERVAL '1 hour',     NOW() - INTERVAL '59 minutes', 'auto', '11111111-1111-1111-1111-111111111111'),
+    ('aaaaaaaa-0000-0000-0000-000000000007', '127.0.0.1',    'admin', 'Maintenance tonight at 22:00', 'submitted', NOW() - INTERVAL '15 minutes', NULL,                         NULL,   '22222222-2222-2222-2222-222222222222'),
+    ('aaaaaaaa-0000-0000-0000-000000000002', '203.0.113.32', 'web',   'Coffee break?',                'submitted', NOW() - INTERVAL '30 minutes', NOW() - INTERVAL '28 minutes', 'auto', '44444444-4444-4444-4444-444444444444'),
+    ('aaaaaaaa-0000-0000-0000-000000000007', '127.0.0.1',    'admin', 'Paper roll on its way',        'submitted', NOW() - INTERVAL '10 minutes', NULL,                         NULL,   '33333333-3333-3333-3333-333333333333');
 
--- processed: rendered by the printer, currently being printed
-INSERT INTO messages (sender_id, sender_ip, source, content, status, created_at, moderated_at, claimed_at, processed_at, attempts, printer_id) VALUES
-    ('aaaaaaaa-0000-0000-0000-000000000002', '203.0.113.16', 'web', 'Thinking of you', 'processed', NOW() - INTERVAL '1 hour', NOW() - INTERVAL '59 minutes', NOW() - INTERVAL '30 seconds', NOW() - INTERVAL '25 seconds', 1, '11111111-1111-1111-1111-111111111111');
+-- submitted, retried: a previous print attempt failed but attempts < 3 (pending once rendered)
+INSERT INTO messages (sender_id, sender_ip, source, content, status, created_at, claimed_at, attempts, last_error, printer_id) VALUES
+    ('aaaaaaaa-0000-0000-0000-000000000001', '127.0.0.1', 'admin', 'Retry me please', 'submitted', NOW() - INTERVAL '2 hours', NOW() - INTERVAL '1 hour', 1, 'printer offline', '11111111-1111-1111-1111-111111111111');
 
 -- printed: done
-INSERT INTO messages (sender_id, sender_ip, source, content, status, created_at, moderated_at, claimed_at, processed_at, printed_at, attempts, printer_id) VALUES
-    ('aaaaaaaa-0000-0000-0000-000000000001', '203.0.113.17', 'web',   'Welcome home!',        'printed', NOW() - INTERVAL '1 day',    NOW() - INTERVAL '1 day', NOW() - INTERVAL '23 hours', NOW() - INTERVAL '23 hours', NOW() - INTERVAL '23 hours', 1, '11111111-1111-1111-1111-111111111111'),
-    ('aaaaaaaa-0000-0000-0000-000000000007', '127.0.0.1',    'admin', 'Meeting moved to 3pm',   'printed', NOW() - INTERVAL '10 hours', NULL,                    NOW() - INTERVAL '9 hours',  NOW() - INTERVAL '9 hours',  NOW() - INTERVAL '9 hours',  2, '22222222-2222-2222-2222-222222222222'),
-    ('aaaaaaaa-0000-0000-0000-000000000002', '203.0.113.33', 'web',   'Report is on your desk', 'printed', NOW() - INTERVAL '2 days',   NOW() - INTERVAL '2 days', NOW() - INTERVAL '2 days',   NOW() - INTERVAL '2 days',   NOW() - INTERVAL '2 days',   1, '22222222-2222-2222-2222-222222222222'),
-    ('aaaaaaaa-0000-0000-0000-000000000005', '203.0.113.34', 'web',   'Note to self: call mum', 'printed', NOW() - INTERVAL '3 days',   NOW() - INTERVAL '3 days', NOW() - INTERVAL '3 days',   NOW() - INTERVAL '3 days',   NOW() - INTERVAL '3 days',   1, '44444444-4444-4444-4444-444444444444'),
-    ('aaaaaaaa-0000-0000-0000-000000000001', '203.0.113.35', 'web',   'Nice desk, Marc!',       'printed', NOW() - INTERVAL '4 days',   NOW() - INTERVAL '4 days', NOW() - INTERVAL '4 days',   NOW() - INTERVAL '4 days',   NOW() - INTERVAL '4 days',   1, '44444444-4444-4444-4444-444444444444'),
-    ('aaaaaaaa-0000-0000-0000-000000000001', '127.0.0.1',    'admin', 'Server update done',     'printed', NOW() - INTERVAL '5 days',   NULL,                    NOW() - INTERVAL '5 days',   NOW() - INTERVAL '5 days',   NOW() - INTERVAL '5 days',   1, '44444444-4444-4444-4444-444444444444');
+INSERT INTO messages (sender_id, sender_ip, source, content, status, created_at, rendered_at, moderated_at, moderated_by, claimed_at, printed_at, attempts, printer_id) VALUES
+    ('aaaaaaaa-0000-0000-0000-000000000001', '203.0.113.17', 'web',   'Welcome home!',          'printed', NOW() - INTERVAL '1 day',    NOW() - INTERVAL '1 day',    NOW() - INTERVAL '1 day',  'auto', NOW() - INTERVAL '23 hours', NOW() - INTERVAL '23 hours', 1, '11111111-1111-1111-1111-111111111111'),
+    ('aaaaaaaa-0000-0000-0000-000000000007', '127.0.0.1',    'admin', 'Meeting moved to 3pm',   'printed', NOW() - INTERVAL '10 hours', NOW() - INTERVAL '10 hours', NULL,                     NULL,   NOW() - INTERVAL '9 hours',  NOW() - INTERVAL '9 hours',  2, '22222222-2222-2222-2222-222222222222'),
+    ('aaaaaaaa-0000-0000-0000-000000000002', '203.0.113.33', 'web',   'Report is on your desk', 'printed', NOW() - INTERVAL '2 days',   NOW() - INTERVAL '2 days',   NOW() - INTERVAL '2 days', 'auto', NOW() - INTERVAL '2 days',   NOW() - INTERVAL '2 days',   1, '22222222-2222-2222-2222-222222222222'),
+    ('aaaaaaaa-0000-0000-0000-000000000005', '203.0.113.34', 'web',   'Note to self: call mum', 'printed', NOW() - INTERVAL '3 days',   NOW() - INTERVAL '3 days',   NOW() - INTERVAL '3 days', 'auto', NOW() - INTERVAL '3 days',   NOW() - INTERVAL '3 days',   1, '44444444-4444-4444-4444-444444444444'),
+    ('aaaaaaaa-0000-0000-0000-000000000001', '203.0.113.35', 'web',   'Nice desk, Marc!',       'printed', NOW() - INTERVAL '4 days',   NOW() - INTERVAL '4 days',   NOW() - INTERVAL '4 days', 'auto', NOW() - INTERVAL '4 days',   NOW() - INTERVAL '4 days',   1, '44444444-4444-4444-4444-444444444444'),
+    ('aaaaaaaa-0000-0000-0000-000000000001', '127.0.0.1',    'admin', 'Server update done',     'printed', NOW() - INTERVAL '5 days',   NOW() - INTERVAL '5 days',   NULL,                     NULL,   NOW() - INTERVAL '5 days',   NOW() - INTERVAL '5 days',   1, '44444444-4444-4444-4444-444444444444');
 
--- rejected: refused at moderation
-INSERT INTO messages (sender_id, sender_ip, source, content, status, created_at, moderated_at, printer_id) VALUES
-    ('aaaaaaaa-0000-0000-0000-000000000003', '198.51.100.20', 'web', 'BUY CHEAP STUFF NOW!!!', 'rejected', NOW() - INTERVAL '3 hours', NOW() - INTERVAL '2 hours', '33333333-3333-3333-3333-333333333333'),
-    ('aaaaaaaa-0000-0000-0000-000000000006', '203.0.113.36',  'web', 'aaaaaaaaaaaaaaaaaaaa',   'rejected', NOW() - INTERVAL '90 minutes', NOW() - INTERVAL '80 minutes', '11111111-1111-1111-1111-111111111111');
+-- rejected: flagged, then refused by an admin
+INSERT INTO messages (sender_id, sender_ip, source, content, status, created_at, rendered_at, moderated_at, moderated_by, printer_id) VALUES
+    ('aaaaaaaa-0000-0000-0000-000000000003', '198.51.100.20', 'web', 'BUY CHEAP STUFF NOW!!!', 'rejected', NOW() - INTERVAL '3 hours',    NOW() - INTERVAL '3 hours',    NOW() - INTERVAL '2 hours',    'admin', '33333333-3333-3333-3333-333333333333'),
+    ('aaaaaaaa-0000-0000-0000-000000000006', '203.0.113.36',  'web', 'aaaaaaaaaaaaaaaaaaaa',   'rejected', NOW() - INTERVAL '90 minutes', NOW() - INTERVAL '90 minutes', NOW() - INTERVAL '80 minutes', 'admin', '11111111-1111-1111-1111-111111111111');
 
--- failed: exhausted retries (attempts = maxAttempts = 3); requeue it with PATCH /admin/messages/{id}/requeue
-INSERT INTO messages (sender_id, sender_ip, source, content, status, created_at, moderated_at, claimed_at, processed_at, attempts, last_error, printer_id) VALUES
-    ('aaaaaaaa-0000-0000-0000-000000000003', '203.0.113.19', 'web', 'This one never made it', 'failed', NOW() - INTERVAL '15 days', NOW() - INTERVAL '15 days', NOW() - INTERVAL '15 days', NOW() - INTERVAL '15 days', 3, 'paper jam', '33333333-3333-3333-3333-333333333333');
+-- failed: exhausted retries (attempts = maxAttempts = 3); requeue it with PATCH /admin/messages/{id}/requeue.
+-- It has no image, so the requeue sends it back to submitted to be rendered again.
+INSERT INTO messages (sender_id, sender_ip, source, content, status, created_at, rendered_at, moderated_at, moderated_by, claimed_at, attempts, last_error, printer_id) VALUES
+    ('aaaaaaaa-0000-0000-0000-000000000003', '203.0.113.19', 'web', 'This one never made it', 'failed', NOW() - INTERVAL '15 days', NOW() - INTERVAL '15 days', NOW() - INTERVAL '15 days', 'auto', NOW() - INTERVAL '15 days', 3, 'paper jam', '33333333-3333-3333-3333-333333333333');
+
+-- failed at rendering: never rendered nor claimed (e.g. the printer had a template that was since removed).
+-- Requeue it: it goes back to submitted and is rendered with the printer's current template.
+INSERT INTO messages (sender_id, sender_ip, source, content, status, created_at, attempts, last_error, printer_id) VALUES
+    ('aaaaaaaa-0000-0000-0000-000000000007', '127.0.0.1', 'admin', 'Printer moved to the kitchen', 'failed', NOW() - INTERVAL '6 days', 0, 'render: unknown template "fancy", expected one of: classic, dispatch, poster, receipt, receipt-short, ticket', '22222222-2222-2222-2222-222222222222');
