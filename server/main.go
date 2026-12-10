@@ -21,6 +21,7 @@ import (
 	"bbr/internal/messages"
 	"bbr/internal/moderation"
 	"bbr/internal/printers"
+	"bbr/internal/render"
 	"bbr/internal/users"
 	"bbr/internal/web"
 )
@@ -34,6 +35,9 @@ const (
 
 	// claimReaperInterval is how often stale claims are checked for.
 	claimReaperInterval = 5 * time.Minute
+
+	// renderInterval is how often the rendering process is checked for new messages.
+	renderInterval = 1 * time.Minute
 
 	//reviewInterval is how often web messages are reviewed for.
 	reviewInterval = 1 * time.Minute
@@ -68,6 +72,7 @@ func run(logger *slog.Logger) error {
 	} else {
 		logger.Warn("MODERATION_LLM_BASEURL is not set: no classifier, every web message that passes the rules needs a human approval")
 	}
+
 	trustCFEnv := os.Getenv("TRUST_CLOUDFLARE")
 	trustCloudflare := false
 	if trustCFEnv != "" {
@@ -78,6 +83,21 @@ func run(logger *slog.Logger) error {
 		trustCloudflare = parsed
 	}
 
+	// Create the Renderer
+	templatesDir := os.Getenv("TEMPLATES_DIR")
+	if templatesDir == "" {
+		templatesDir = "templates" // running from server/ without Docker
+	}
+	chromeURL := os.Getenv("RENDER_CHROME_URL")
+	if chromeURL == "" {
+		logger.Warn("RENDER_CHROME_URL is not set: messages stay submitted until a renderer is configured")
+	}
+	renderer, err := render.New(render.Options{ChromeURL: chromeURL, TemplatesDir: templatesDir})
+	if err != nil {
+		return err
+	}
+	defer renderer.Close()
+
 	// Initialize database connection pool
 	pool, err := database.NewPostgresPool(ctx, dbURL)
 	if err != nil {
@@ -87,13 +107,13 @@ func run(logger *slog.Logger) error {
 
 	// Initialize message store and service
 	printerStore := database.NewPrinterStore(pool, logger)
-	printerService := printers.NewService(printerStore)
+	printerService := printers.NewService(printerStore, renderer)
 	printerHandler := web.NewPrintersHandler(printerService, logger)
 	userStore := database.NewUserStore(pool, logger)
 	userService := users.NewService(userStore)
 	userHandler := web.NewUsersHandler(userService, logger)
 	msgStore := database.NewMessageStore(pool, logger)
-	msgService := messages.NewService(msgStore, printerService, userService, classifier)
+	msgService := messages.NewService(msgStore, printerService, userService, renderer, classifier)
 	msgHandler := web.NewMessagesHandler(msgService, logger)
 
 	// Set up router
@@ -134,6 +154,9 @@ func run(logger *slog.Logger) error {
 	})
 	background.Go(func() {
 		msgService.RunReviewWorker(ctx, reviewInterval, logger)
+	})
+	background.Go(func() {
+		msgService.RunRenderWorker(ctx, renderInterval, logger)
 	})
 
 	serverErr := make(chan error, 1)

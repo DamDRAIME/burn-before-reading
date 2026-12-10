@@ -37,6 +37,7 @@ func (h *MessagesHandler) RegisterAdminRoutes(r chi.Router) {
 	}))
 	r.Post("/messages", h.submitByAdmin)
 	r.Get("/messages/{id}", h.get)
+	r.Get("/messages/{id}/image", h.getRender)
 	r.Patch("/messages/{id}/approve", h.approve)
 	r.Patch("/messages/{id}/reject", h.reject)
 	r.Patch("/messages/{id}/requeue", h.requeue)
@@ -47,7 +48,6 @@ func (h *MessagesHandler) RegisterAdminRoutes(r chi.Router) {
 // RegisterPrinterRoutes registers routes mounted under /printer (behind RequirePrinterToken).
 func (h *MessagesHandler) RegisterPrinterRoutes(r chi.Router) {
 	r.Post("/messages/oldest/claim", h.claimOldest)
-	r.Patch("/messages/{id}/processed", h.markAsProcessed)
 	r.Patch("/messages/{id}/printed", h.markAsPrinted)
 	r.Patch("/messages/{id}/failed", h.markAsFailed)
 }
@@ -62,6 +62,7 @@ func (h *MessagesHandler) RegisterUserRoutes(r chi.Router) {
 	}))
 	r.Post("/messages", h.submit)
 	r.Get("/messages/{id}", h.getForSender)
+	r.Get("/messages/{id}/image", h.getRenderForSender)
 }
 
 // -- Requests ----
@@ -82,9 +83,9 @@ type messagePublicResponse struct {
 	Content        string     `json:"content"`
 	Status         string     `json:"status"`
 	CreatedAt      time.Time  `json:"created_at"`
+	RenderedAt     *time.Time `json:"rendered_at"`
 	ModeratedAt    *time.Time `json:"moderated_at"`
 	ClaimedAt      *time.Time `json:"claimed_at"`
-	ProcessedAt    *time.Time `json:"processed_at"`
 	PrintedAt      *time.Time `json:"printed_at"`
 	LastUpdatedAt  time.Time  `json:"last_updated_at"`
 }
@@ -100,6 +101,11 @@ type messagePrinterResponse struct {
 	CreatedAt      time.Time `json:"created_at"`
 }
 
+type messageClaimedResponse struct {
+	messagePrinterResponse
+	Image []byte `json:"image"`
+}
+
 type messageAdminResponse struct {
 	ID              uuid.UUID             `json:"id"`
 	SequenceNumber  int64                 `json:"sequence_number"`
@@ -113,9 +119,9 @@ type messageAdminResponse struct {
 	ModerationFlags []moderation.Flag     `json:"moderation_flags"`
 	ModeratedBy     *moderation.Moderator `json:"moderated_by"`
 	CreatedAt       time.Time             `json:"created_at"`
+	RenderedAt      *time.Time            `json:"rendered_at"`
 	ModeratedAt     *time.Time            `json:"moderated_at"`
 	ClaimedAt       *time.Time            `json:"claimed_at"`
-	ProcessedAt     *time.Time            `json:"processed_at"`
 	PrintedAt       *time.Time            `json:"printed_at"`
 	LastUpdatedAt   time.Time             `json:"last_updated_at"`
 	Attempts        int                   `json:"attempts"`
@@ -212,6 +218,23 @@ func (h *MessagesHandler) get(w http.ResponseWriter, r *http.Request) {
 	writeJSONResponse(w, http.StatusOK, toMessageAdminResponse(msg))
 }
 
+func (h *MessagesHandler) getRender(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseUUIDParam(w, r, "id", "invalid message ID")
+	if !ok {
+		return
+	}
+
+	render, err := h.service.GetRender(r.Context(), id)
+	if err != nil {
+		h.handleError(w, err)
+		return
+	}
+
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	w.Write(render.Image)
+}
+
 func (h *MessagesHandler) approve(w http.ResponseWriter, r *http.Request) {
 	id, ok := parseUUIDParam(w, r, "id", "invalid message ID")
 	if !ok {
@@ -300,7 +323,7 @@ func (h *MessagesHandler) claimOldest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	msg, err := h.service.ClaimOldest(r.Context(), printerID)
+	msg, img, err := h.service.ClaimOldest(r.Context(), printerID)
 	if err != nil {
 		if errors.Is(err, messages.ErrNotFound) {
 			w.WriteHeader(http.StatusNoContent) // Queue is empty
@@ -314,27 +337,7 @@ func (h *MessagesHandler) claimOldest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSONResponse(w, http.StatusOK, toMessagePrinterResponse(msg))
-}
-
-func (h *MessagesHandler) markAsProcessed(w http.ResponseWriter, r *http.Request) {
-	id, ok := parseUUIDParam(w, r, "id", "invalid message ID")
-	if !ok {
-		return
-	}
-
-	printerID, ok := requirePrinterID(w, r, h.logger)
-	if !ok {
-		return
-	}
-
-	msg, err := h.service.MarkAsProcessed(r.Context(), id, printerID)
-	if err != nil {
-		h.handleError(w, err)
-		return
-	}
-
-	writeJSONResponse(w, http.StatusOK, toMessagePrinterResponse(msg))
+	writeJSONResponse(w, http.StatusOK, toMessageClaimedResponse(msg, img))
 }
 
 func (h *MessagesHandler) markAsPrinted(w http.ResponseWriter, r *http.Request) {
@@ -445,14 +448,31 @@ func (h *MessagesHandler) getForSender(w http.ResponseWriter, r *http.Request) {
 	writeJSONResponse(w, http.StatusOK, toMessagePublicResponse(msg))
 }
 
+func (h *MessagesHandler) getRenderForSender(w http.ResponseWriter, r *http.Request) {
+	senderID, ok := requireUserID(w, r, h.logger)
+	if !ok {
+		return
+	}
+	id, ok := parseUUIDParam(w, r, "id", "invalid message ID")
+	if !ok {
+		return
+	}
+
+	render, err := h.service.GetRenderForSender(r.Context(), id, senderID)
+	if err != nil {
+		h.handleError(w, err)
+		return
+	}
+
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	w.Write(render.Image)
+}
+
 // -- Mappers ----
 
 func toMessagePublicResponse(msg *messages.Message) messagePublicResponse {
-	// Do not expose StatusAwaitingReview to users
-	status := msg.Status
-	if status == messages.StatusAwaitingReview {
-		status = messages.StatusAwaitingApproval
-	}
+
 	return messagePublicResponse{
 		ID:             msg.ID,
 		SequenceNumber: msg.SequenceNumber,
@@ -460,11 +480,11 @@ func toMessagePublicResponse(msg *messages.Message) messagePublicResponse {
 		Source:         string(msg.Source),
 		PrinterID:      msg.PrinterID,
 		Content:        msg.Content,
-		Status:         string(status),
+		Status:         string(msg.Status),
 		CreatedAt:      msg.CreatedAt,
+		RenderedAt:     msg.RenderedAt,
 		ModeratedAt:    msg.ModeratedAt,
 		ClaimedAt:      msg.ClaimedAt,
-		ProcessedAt:    msg.ProcessedAt,
 		PrintedAt:      msg.PrintedAt,
 		LastUpdatedAt:  msg.LastUpdatedAt,
 	}
@@ -483,6 +503,13 @@ func toMessagePrinterResponse(msg *messages.Message) messagePrinterResponse {
 	}
 }
 
+func toMessageClaimedResponse(msg *messages.Message, img []byte) messageClaimedResponse {
+	return messageClaimedResponse{
+		messagePrinterResponse: toMessagePrinterResponse(msg),
+		Image:                  img,
+	}
+}
+
 func toMessageAdminResponse(msg *messages.Message) messageAdminResponse {
 	return messageAdminResponse{
 		ID:              msg.ID,
@@ -497,9 +524,9 @@ func toMessageAdminResponse(msg *messages.Message) messageAdminResponse {
 		ModerationFlags: msg.ModerationFlags,
 		ModeratedBy:     msg.ModeratedBy,
 		CreatedAt:       msg.CreatedAt,
+		RenderedAt:      msg.RenderedAt,
 		ModeratedAt:     msg.ModeratedAt,
 		ClaimedAt:       msg.ClaimedAt,
-		ProcessedAt:     msg.ProcessedAt,
 		PrintedAt:       msg.PrintedAt,
 		LastUpdatedAt:   msg.LastUpdatedAt,
 		Attempts:        msg.Attempts,

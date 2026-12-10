@@ -37,13 +37,13 @@ type transition struct {
 // transitionSetFragment maps a status transition (from -> to) to a SET fragment.
 // Column names can't be bound as query parameters, so they come only from this fixed map.
 var transitionSetFragment = map[transition]string{
-	{messages.StatusAwaitingReview, messages.StatusPending}:    "moderated_at = NOW(), moderated_by = 'admin'",
-	{messages.StatusAwaitingReview, messages.StatusRejected}:   "moderated_at = NOW(), moderated_by = 'admin'",
-	{messages.StatusAwaitingApproval, messages.StatusPending}:  "moderated_at = NOW(), moderated_by = 'admin'",
-	{messages.StatusAwaitingApproval, messages.StatusRejected}: "moderated_at = NOW(), moderated_by = 'admin'",
-	{messages.StatusClaimed, messages.StatusProcessed}:         "processed_at = NOW()",
-	{messages.StatusProcessed, messages.StatusPrinted}:         "printed_at = NOW()",
-	// pending → claimed: set by the claim endpoint directly, not by a status transition
+	{messages.StatusRendered, messages.StatusPending}:  "moderated_at = NOW(), moderated_by = 'admin'",
+	{messages.StatusRendered, messages.StatusRejected}: "moderated_at = NOW(), moderated_by = 'admin'",
+	{messages.StatusReviewed, messages.StatusPending}:  "moderated_at = NOW(), moderated_by = 'admin'",
+	{messages.StatusReviewed, messages.StatusRejected}: "moderated_at = NOW(), moderated_by = 'admin'",
+	{messages.StatusClaimed, messages.StatusPrinted}:   "printed_at = NOW()",
+	// submitted → rendered: set by the render worker directly via SaveRender
+	// pending → claimed: set by the claim endpoint directly > ClaimOldest
 	// failed  → pending (requeue): nothing
 }
 
@@ -63,19 +63,20 @@ const messageColumns = `
 	moderation_flags,
 	moderated_by,
 	created_at,
+	rendered_at,
 	moderated_at,
 	claimed_at,
-	processed_at,
 	printed_at,
 	last_updated_at,
 	attempts,
 	last_error
 `
 
-func scanMessage(row pgx.Row) (messages.Message, error) {
+// scanMessage scans the columns of messageColumns, then any extra columns into extra.
+func scanMessage(row pgx.Row, extra ...any) (messages.Message, error) {
 	var msg messages.Message
 
-	err := row.Scan(
+	dest := []any{
 		&msg.ID,
 		&msg.SequenceNumber,
 		&msg.SenderName,
@@ -88,14 +89,16 @@ func scanMessage(row pgx.Row) (messages.Message, error) {
 		&msg.ModerationFlags,
 		&msg.ModeratedBy,
 		&msg.CreatedAt,
+		&msg.RenderedAt,
 		&msg.ModeratedAt,
 		&msg.ClaimedAt,
-		&msg.ProcessedAt,
 		&msg.PrintedAt,
 		&msg.LastUpdatedAt,
 		&msg.Attempts,
 		&msg.LastError,
-	)
+	}
+
+	err := row.Scan(append(dest, extra...)...)
 
 	return msg, err
 }
@@ -221,6 +224,95 @@ func (s *MessageStore) transitionStatus(ctx context.Context, id uuid.UUID, from,
 	return &msg, nil
 }
 
+func (s *MessageStore) SaveRender(ctx context.Context, id uuid.UUID, img messages.Render, to messages.Status) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(
+			ctx,
+			`UPDATE messages SET status = $1, rendered_at = NOW() WHERE id = $2 AND status = $3`,
+			to,
+			id,
+			messages.StatusSubmitted,
+		)
+		if err != nil {
+			return fmt.Errorf("save render: %w", err)
+		}
+		if tag.RowsAffected() == 0 {
+			return s.resolveNoRowsUpdated(ctx, id, nil, "save render")
+		}
+
+		// ON CONFLICT: a re-render replaces the previous image.
+		_, err = tx.Exec(
+			ctx,
+			`INSERT INTO message_renders (message_id, image, width, template)
+			VALUES ($1, $2, $3, $4)
+			ON CONFLICT (message_id) DO UPDATE SET image = EXCLUDED.image, width = EXCLUDED.width, template = EXCLUDED.template, created_at = NOW()`,
+			id,
+			img.Image,
+			img.Width,
+			img.Template,
+		)
+		if err != nil {
+			return fmt.Errorf("save render: %w", err)
+		}
+
+		return nil
+	})
+}
+
+func (s *MessageStore) FailRender(ctx context.Context, id uuid.UUID, errMsg string) error {
+	tag, err := s.pool.Exec(
+		ctx,
+		`UPDATE messages SET status = $1, last_error = $2 WHERE id = $3 AND status = $4`,
+		messages.StatusFailed,
+		errMsg,
+		id,
+		messages.StatusSubmitted,
+	)
+	if err != nil {
+		return fmt.Errorf("fail render: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return s.resolveNoRowsUpdated(ctx, id, nil, "fail render")
+	}
+	return nil
+}
+
+func (s *MessageStore) GetRender(ctx context.Context, id uuid.UUID) (*messages.Render, error) {
+	var r messages.Render
+	err := s.pool.QueryRow(
+		ctx,
+		`SELECT image, width, template FROM message_renders WHERE message_id = $1`,
+		id,
+	).Scan(&r.Image, &r.Width, &r.Template)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, messages.ErrNotFound
+		}
+		return nil, fmt.Errorf("get render: %w", err)
+	}
+	return &r, nil
+}
+
+func (s *MessageStore) GetRenderForSender(ctx context.Context, id, senderID uuid.UUID) (*messages.Render, error) {
+	var r messages.Render
+	err := s.pool.QueryRow(
+		ctx,
+		`SELECT mr.image, mr.width, mr.template
+		FROM message_renders mr
+		JOIN messages m ON m.id = mr.message_id
+		WHERE mr.message_id = $1 AND m.sender_id = $2`,
+		id,
+		senderID,
+	).Scan(&r.Image, &r.Width, &r.Template)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, messages.ErrNotFound
+		}
+		return nil, fmt.Errorf("get render: %w", err)
+	}
+	return &r, nil
+}
+
 func (s *MessageStore) ApplyReview(ctx context.Context, id uuid.UUID, to messages.Status, flags []moderation.Flag) (*messages.Message, error) {
 	row := s.pool.QueryRow(
 		ctx,
@@ -236,7 +328,7 @@ func (s *MessageStore) ApplyReview(ctx context.Context, id uuid.UUID, to message
 		moderation.ModeratorAuto,
 		flags,
 		id,
-		messages.StatusAwaitingReview,
+		messages.StatusRendered,
 	)
 
 	msg, err := scanMessage(row)
@@ -286,14 +378,14 @@ func (s *MessageStore) MarkAsFailed(ctx context.Context, id uuid.UUID, printerID
 		`UPDATE messages
 		SET status = CASE WHEN attempts < $1 THEN $2 ELSE $3 END,
 			last_error = $4
-		WHERE id = $5 AND status = ANY($6) AND printer_id = $7
+		WHERE id = $5 AND status = $6 AND printer_id = $7
 		RETURNING `+messageColumns,
 		maxAttempts,
 		messages.StatusPending,
 		messages.StatusFailed,
 		errMsg,
 		id,
-		[]messages.Status{messages.StatusClaimed, messages.StatusProcessed},
+		messages.StatusClaimed,
 		printerID,
 	)
 
@@ -310,42 +402,48 @@ func (s *MessageStore) MarkAsFailed(ctx context.Context, id uuid.UUID, printerID
 	return &msg, nil
 }
 
-func (s *MessageStore) ClaimOldest(ctx context.Context, printerID uuid.UUID) (*messages.Message, error) {
+func (s *MessageStore) ClaimOldest(ctx context.Context, printerID uuid.UUID) (*messages.Message, []byte, error) {
 	row := s.pool.QueryRow(
 		ctx,
 		`
-		WITH beat AS (UPDATE printers SET last_heartbeat_at = NOW() WHERE id = $1)
-		UPDATE messages
-		SET status = $2,
-			claimed_at = NOW(),
-			processed_at = NULL,
-			attempts = attempts + 1
-		WHERE id = (
-			SELECT id
-			FROM messages
-			WHERE status = $3 AND printer_id = $1
-			ORDER BY created_at ASC
-			LIMIT 1
-			FOR UPDATE SKIP LOCKED
+		WITH beat AS (
+			UPDATE printers SET last_heartbeat_at = NOW() WHERE id = $1
+		), claimed AS (
+			UPDATE messages
+			SET status = $2,
+				claimed_at = NOW(),
+				attempts = attempts + 1
+			WHERE id = (
+				SELECT m.id
+				FROM messages m
+				WHERE m.status = $3
+					AND m.printer_id = $1
+					AND EXISTS (SELECT 1 FROM message_renders r WHERE r.message_id = m.id)
+				ORDER BY created_at ASC
+				LIMIT 1
+				FOR UPDATE SKIP LOCKED
+			)
+			RETURNING `+messageColumns+`
 		)
-		RETURNING `+messageColumns,
+		SELECT claimed.*, r.image FROM claimed JOIN message_renders r ON r.message_id = claimed.id`,
 		printerID,
 		messages.StatusClaimed,
 		messages.StatusPending,
 	)
 
-	msg, err := scanMessage(row)
+	var image []byte
+	msg, err := scanMessage(row, &image)
 
 	if errors.Is(err, pgx.ErrNoRows) {
 		// No pending message available (or all candidates are currently locked by other claimers).
-		return nil, messages.ErrNotFound
+		return nil, nil, messages.ErrNotFound
 	}
 
 	if err != nil {
-		return nil, fmt.Errorf("claim oldest message: %w", err)
+		return nil, nil, fmt.Errorf("claim oldest message: %w", err)
 	}
 
-	return &msg, nil
+	return &msg, image, nil
 }
 
 // ReleaseStaleClaims returns messages that have been claimed for longer than timeout to the queue,
@@ -358,12 +456,12 @@ func (s *MessageStore) ReleaseStaleClaims(ctx context.Context, timeout time.Dura
 		`UPDATE messages
 		SET status = CASE WHEN attempts < $1 THEN $2 ELSE $3 END,
 			last_error = 'claim timed out'
-		WHERE status = ANY($4)
+		WHERE status = $4
 			AND claimed_at < NOW() - make_interval(secs => $5)`,
 		maxAttempts,
 		messages.StatusPending,
 		messages.StatusFailed,
-		[]messages.Status{messages.StatusClaimed, messages.StatusProcessed},
+		messages.StatusClaimed,
 		timeout.Seconds(),
 	)
 	if err != nil {

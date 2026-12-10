@@ -11,25 +11,25 @@ import (
 type Status string
 
 const (
-	StatusAwaitingReview   Status = "awaiting_review"
-	StatusAwaitingApproval Status = "awaiting_approval"
-	StatusPending          Status = "pending"
-	StatusClaimed          Status = "claimed"
-	StatusProcessed        Status = "processed"
-	StatusPrinted          Status = "printed"
-	StatusRejected         Status = "rejected"
-	StatusFailed           Status = "failed"
+	StatusSubmitted Status = "submitted"
+	StatusRendered  Status = "rendered"
+	StatusReviewed  Status = "reviewed"
+	StatusRejected  Status = "rejected"
+	StatusPending   Status = "pending"
+	StatusClaimed   Status = "claimed"
+	StatusPrinted   Status = "printed"
+	StatusFailed    Status = "failed"
 )
 
 var validStatuses = map[Status]bool{
-	StatusAwaitingReview:   true,
-	StatusAwaitingApproval: true,
-	StatusPending:          true,
-	StatusClaimed:          true,
-	StatusProcessed:        true,
-	StatusPrinted:          true,
-	StatusRejected:         true,
-	StatusFailed:           true,
+	StatusSubmitted: true,
+	StatusRendered:  true,
+	StatusReviewed:  true,
+	StatusRejected:  true,
+	StatusPending:   true,
+	StatusClaimed:   true,
+	StatusPrinted:   true,
+	StatusFailed:    true,
 }
 
 func ParseStatus(value string) (Status, bool) {
@@ -61,9 +61,9 @@ type Message struct {
 	ModeratedBy     *moderation.Moderator
 
 	CreatedAt     time.Time
+	RenderedAt    *time.Time
 	ModeratedAt   *time.Time
 	ClaimedAt     *time.Time
-	ProcessedAt   *time.Time
 	PrintedAt     *time.Time
 	LastUpdatedAt time.Time
 

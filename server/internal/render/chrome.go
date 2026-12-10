@@ -61,7 +61,7 @@ func (r *Renderer) Render(ctx context.Context, p Params) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	return Result{PNG: out, Width: mono.Rect.Dx(), Height: mono.Rect.Dy()}, nil
+	return Result{Image: out, Width: mono.Rect.Dx(), Height: mono.Rect.Dy()}, nil
 }
 
 // BrowserVersion connects to the browser if needed and returns its product name, e.g.

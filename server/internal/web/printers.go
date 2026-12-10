@@ -65,6 +65,9 @@ func (h *PrintersHandler) RegisterPrinterOwnerRoutes(r chi.Router) {
 
 type printerCreateRequest struct {
 	Model         string              `json:"model"`
+	PaperWidth    int                 `json:"paper_width"`
+	Template      string              `json:"template"`
+	Dithering     bool                `json:"dithering"`
 	RecipientName string              `json:"recipient_name"`
 	QuietStart    *printers.TimeOfDay `json:"quiet_start"`
 	QuietEnd      *printers.TimeOfDay `json:"quiet_end"`
@@ -73,6 +76,9 @@ type printerCreateRequest struct {
 
 type printerUpdateRequest struct {
 	Model         *string `json:"model"`
+	PaperWidth    *int    `json:"paper_width"`
+	Template      *string `json:"template"`
+	Dithering     *bool   `json:"dithering"`
 	RecipientName *string `json:"recipient_name"`
 }
 
@@ -91,6 +97,9 @@ type printerHeartbeatRequest struct {
 type printerPublicResponse struct {
 	ID            uuid.UUID           `json:"id"`
 	Model         string              `json:"model"`
+	PaperWidth    int                 `json:"paper_width"`
+	Template      string              `json:"template"`
+	Dithering     bool                `json:"dithering"`
 	RecipientName string              `json:"recipient_name"`
 	QuietStart    *printers.TimeOfDay `json:"quiet_start"`
 	QuietEnd      *printers.TimeOfDay `json:"quiet_end"`
@@ -103,6 +112,9 @@ type printerPublicResponse struct {
 type printerAdminResponse struct {
 	ID              uuid.UUID           `json:"id"`
 	Model           string              `json:"model"`
+	PaperWidth      int                 `json:"paper_width"`
+	Template        string              `json:"template"`
+	Dithering       bool                `json:"dithering"`
 	RecipientName   string              `json:"recipient_name"`
 	QuietStart      *printers.TimeOfDay `json:"quiet_start"`
 	QuietEnd        *printers.TimeOfDay `json:"quiet_end"`
@@ -205,6 +217,9 @@ func (h *PrintersHandler) create(w http.ResponseWriter, r *http.Request) {
 
 	createParams := printers.CreateParams{
 		Model:         req.Model,
+		PaperWidth:    req.PaperWidth,
+		Template:      req.Template,
+		Dithering:     req.Dithering,
 		RecipientName: req.RecipientName,
 		QuietStart:    req.QuietStart,
 		QuietEnd:      req.QuietEnd,
@@ -253,6 +268,9 @@ func (h *PrintersHandler) update(w http.ResponseWriter, r *http.Request) {
 
 	updateParams := printers.UpdateParams{
 		Model:         req.Model,
+		PaperWidth:    req.PaperWidth,
+		Template:      req.Template,
+		Dithering:     req.Dithering,
 		RecipientName: req.RecipientName,
 	}
 
@@ -342,6 +360,9 @@ func toPrinterPublicResponse(p *printers.Printer) printerPublicResponse {
 	return printerPublicResponse{
 		ID:            p.ID,
 		Model:         p.Model,
+		PaperWidth:    p.PaperWidth,
+		Template:      p.Template,
+		Dithering:     p.Dithering,
 		RecipientName: p.RecipientName,
 		QuietStart:    p.QuietStart,
 		QuietEnd:      p.QuietEnd,
@@ -356,6 +377,9 @@ func toPrinterAdminResponse(p *printers.Printer) printerAdminResponse {
 	return printerAdminResponse{
 		ID:              p.ID,
 		Model:           p.Model,
+		PaperWidth:      p.PaperWidth,
+		Template:        p.Template,
+		Dithering:       p.Dithering,
 		RecipientName:   p.RecipientName,
 		QuietStart:      p.QuietStart,
 		QuietEnd:        p.QuietEnd,
@@ -384,17 +408,15 @@ func toPrinterStatsResponse(s *printers.PrinterStats) printerStatsResponse {
 
 func (h *PrintersHandler) handleError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, printers.ErrEmptyModel):
+	case errors.Is(err, printers.ErrEmptyModel), errors.Is(err, printers.ErrModelTooLong):
 		writeErrorResponse(w, http.StatusBadRequest, err.Error())
-	case errors.Is(err, printers.ErrModelTooLong):
+	case errors.Is(err, printers.ErrInvalidPaperWidth):
 		writeErrorResponse(w, http.StatusBadRequest, err.Error())
-	case errors.Is(err, printers.ErrEmptyRecipientName):
+	case errors.Is(err, printers.ErrEmptyTemplate), errors.Is(err, printers.ErrInvalidTemplate):
 		writeErrorResponse(w, http.StatusBadRequest, err.Error())
-	case errors.Is(err, printers.ErrRecipientNameTooLong):
+	case errors.Is(err, printers.ErrEmptyRecipientName), errors.Is(err, printers.ErrRecipientNameTooLong):
 		writeErrorResponse(w, http.StatusBadRequest, err.Error())
-	case errors.Is(err, printers.ErrInvalidQuietHours):
-		writeErrorResponse(w, http.StatusBadRequest, err.Error())
-	case errors.Is(err, printers.ErrEqualQuietHours):
+	case errors.Is(err, printers.ErrInvalidQuietHours), errors.Is(err, printers.ErrEqualQuietHours):
 		writeErrorResponse(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, printers.ErrInvalidTimezone):
 		writeErrorResponse(w, http.StatusBadRequest, err.Error())

@@ -30,6 +30,9 @@ type Store interface {
 
 type CreateParams struct {
 	Model         string
+	PaperWidth    int
+	Template      string
+	Dithering     bool
 	RecipientName string
 	QuietStart    *TimeOfDay
 	QuietEnd      *TimeOfDay
@@ -39,6 +42,9 @@ type CreateParams struct {
 
 type UpdateParams struct {
 	Model         *string
+	PaperWidth    *int
+	Template      *string
+	Dithering     *bool
 	RecipientName *string
 }
 

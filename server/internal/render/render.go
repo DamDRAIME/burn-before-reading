@@ -99,7 +99,7 @@ type Params struct {
 
 // Result is a rendered message.
 type Result struct {
-	PNG    []byte // 1-bit PNG
+	Image  []byte // 1-bit PNG
 	Width  int    // in dots, always Params.Width
 	Height int    // in dots
 }
