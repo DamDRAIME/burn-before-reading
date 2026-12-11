@@ -1,0 +1,16 @@
+[Unit]
+Description=Burn Before Reading printer
+StartLimitIntervalSec=0
+
+[Service]
+LoadCredential=config.toml:/etc/bbr-printer.toml
+ExecStart=/usr/local/bin/bbr-printer -config %d/config.toml
+DynamicUser=yes
+SupplementaryGroups=lp
+Restart=always
+RestartSec=5
+WatchdogSec=5min
+TimeoutStopSec=90
+
+[Install]
+WantedBy=multi-user.target
