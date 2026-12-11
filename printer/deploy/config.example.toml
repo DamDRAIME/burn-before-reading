@@ -1,0 +1,22 @@
+# Printer configuration.
+# Copy this file to `printer/config.toml` (not committed) and fill in the token.
+# Only `base_url` and `token` are required: the other values shown are the defaults.
+
+log_level = "INFO"  # DEBUG, INFO, WARN or ERROR
+
+[api]
+# Base URL of the API, without the trailing `/api/v1`.
+base_url = "https://www.burn-before-reading.com"
+# Returned once by `POST /api/v1/admin/printers` or `.../rotate_token`. Keep this file private.
+token = "bbr_printer_…"
+timeout = "20s"  # of each request
+
+[loop]
+poll_interval = "5s"        # wait before claiming again after an empty queue
+heartbeat_interval = "10s"  # under 20s, or the website shows the printer as offline
+max_backoff = "1m"          # longest wait between retries
+
+[printer]
+device = "/dev/usb/lp0"
+cut = true      # cut the paper after each message
+feed_lines = 3  # blank lines after each message, so it clears the tear bar
