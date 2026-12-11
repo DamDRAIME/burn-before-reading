@@ -16,6 +16,7 @@ dependencies = [
 ]
 
 [project.scripts]
+bbr-printer = "bbr_printer.main:main"
 bbr-render = "bbr_printer.render:main"
 
 [dependency-groups]
