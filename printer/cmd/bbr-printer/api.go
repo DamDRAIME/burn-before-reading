@@ -35,13 +35,13 @@ type API struct {
 	client  *http.Client
 }
 
-// newAPI returns a client for the server at baseURL (without /api/v1).
-// timeout limits each request, body included.
-func newAPI(baseURL, token string, timeout time.Duration) *API {
+// newAPI returns a client for the server at cfg.BaseURL (without /api/v1), using cfg.Token.
+// cfg.Timeout limits each request, body included.
+func newAPI(cfg APIConfig) *API {
 	return &API{
-		baseURL: baseURL,
-		token:   token,
-		client:  newHTTPClient(timeout),
+		baseURL: cfg.BaseURL,
+		token:   cfg.Token,
+		client:  newHTTPClient(cfg.Timeout),
 	}
 }
 
