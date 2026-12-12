@@ -80,15 +80,15 @@
 - [X] Recover stuck claims: back to pending after a timeout, give up after max attempts
 - [X] Expose printer health: computed `online` field (last_heartbeat_at within N seconds) in the printer response
 - [X] Treat a claim as a heartbeat
-- [X] ~~... also during quiet hours: `ClaimOldest` returns `ErrInQuietHours` before the query that sets `last_heartbeat_at`, so a printer that only polls claims shows offline all night~~ --> Not the case because to threads will run in parallel on the Raspberry Pi, one for polling and one for the heartbeat.
+- [X] ~~... also during quiet hours: `ClaimOldest` returns `ErrInQuietHours` before the query that sets `last_heartbeat_at`, so a printer that only polls claims shows offline all night~~ --> Not the case: the Pi sends a heartbeat on every round of its loop when one is due (every 10 s), separately from claims, so it stays online during quiet hours.
 - [X] Reset `processed_at` when a message is claimed again after a retry; today it keeps the previous attempt's `processed_at`, earlier than the new `claimed_at`
-- [X] ~~Decide whether a printer may hold several claims at once (today it can claim again before finishing the previous message)~~ --> This will be guaranteed by the process running on the Raspberry Pi
+- [X] ~~Decide whether a printer may hold several claims at once (today it can claim again before finishing the previous message)~~ --> Guaranteed by the Pi: its single loop reports each message before it claims the next one
 - [X] `DELETE /admin/printers/{id}/quiet_hours` (and the owner route) also sets `timezone` to NULL, while create always stores the default timezone
 
 ## Security hardening
 
 - [X] Strip control characters (except newline) from content to prevent ESC/POS command injection ...
-- [ ] ... and filter again on the Pi
+- [X] ~~... and filter again on the Pi~~ --> No longer applies: the server renders messages, and the Pi only receives a 1-bit PNG, never text
 - [X] Strip control characters from printer error strings (`failed`, `heartbeat`); a NUL byte made Postgres reject the update (500)
 - [X] Limit the length of printer error strings (`last_error`, `printers.error`); only the 16 KB body limit applies today -> truncated to 250 characters (`validate.ErrorText`), never rejected
 - [X] Rate limiting per user and per IP
