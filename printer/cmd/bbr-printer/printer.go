@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"image"
 	"io"
 	"log/slog"
 	"os"
@@ -35,6 +36,7 @@ type conn interface {
 // Printer is one USB printer, reconnected on first use after any error.
 // It is not safe for concurrent use: the agent's single loop is its only user.
 type Printer struct {
+	cfg   PrinterConfig        // the [printer] section: device, feed lines, cut
 	open  func() (conn, error) // opens the device; tests replace it with a fake
 	conn  conn                 // nil when not connected
 	dirty bool                 // the last job may have been cut short; starts true
@@ -66,10 +68,11 @@ func openConnection(device string) (conn, error) {
 	return f, nil
 }
 
-// newPrinter returns the printer at device. It is only opened on first use.
-func newPrinter(device string) *Printer {
+// newPrinter returns the printer at cfg.Device. It is only opened on first use.
+func newPrinter(cfg PrinterConfig) *Printer {
 	return &Printer{
-		open:          func() (conn, error) { return openConnection(device) },
+		cfg:           cfg,
+		open:          func() (conn, error) { return openConnection(cfg.Device) },
 		dirty:         true,
 		chunkTimeout:  defaultChunkTimeout,
 		jobTimeout:    defaultJobTimeout,
@@ -77,9 +80,10 @@ func newPrinter(device string) *Printer {
 	}
 }
 
-// Print sends one job, as made by encodeJob, and returns once the printer has received all of it.
-// On any error the connection is closed, and the next call reconnects.
-func (p *Printer) Print(job []byte) error {
+// Print prints img as one receipt, fed and cut as configured, and returns once the printer
+// has received all of it. On any error the connection is closed, and the next call reconnects.
+func (p *Printer) Print(img image.Image) error {
+	job := encodeJob(img, p.cfg.FeedLines, p.cfg.Cut)
 	if err := p.print(job); err != nil {
 		p.disconnect()
 		return fmt.Errorf("printing: %w", err)
@@ -87,6 +91,7 @@ func (p *Printer) Print(job []byte) error {
 	return nil
 }
 
+// print sends job, the bytes made by encodeJob. Print disconnects when it fails.
 func (p *Printer) print(job []byte) error {
 	if err := p.connect(); err != nil {
 		return err
