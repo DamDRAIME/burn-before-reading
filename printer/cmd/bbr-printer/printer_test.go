@@ -9,8 +9,15 @@ import (
 	"time"
 )
 
-// A job that contains no status query (10 04), so the fake printer doesn't mistake it for one.
-var testJob = []byte{0x1B, '@', 'h', 'i', '\n'}
+// The printer config the tests use.
+var testPrinterConfig = PrinterConfig{FeedLines: 3, Cut: true}
+
+// testImage is what the tests print, and testJob the bytes the Printer must send for it.
+// testJob contains no status query (10 04), so the fake printer doesn't mistake it for one.
+var (
+	testImage = whiteImage(8, 1)
+	testJob   = encodeJob(testImage, testPrinterConfig.FeedLines, testPrinterConfig.Cut)
+)
 
 var statusQuery1 = []byte{0x10, 0x04, 1}
 
@@ -69,6 +76,7 @@ func (f *fakePrinter) receivedAll(t *testing.T) []byte {
 // newTestPrinter returns a Printer that opens its connection with open, with short timeouts.
 func newTestPrinter(open func() (conn, error)) *Printer {
 	return &Printer{
+		cfg:           testPrinterConfig,
 		open:          open,
 		dirty:         true,
 		chunkTimeout:  100 * time.Millisecond,
@@ -106,7 +114,7 @@ func TestPrintSendsZerosOnlyFirst(t *testing.T) {
 	p := newTestPrinter(openOnce(c))
 
 	for i := range 2 {
-		if err := p.Print(testJob); err != nil {
+		if err := p.Print(testImage); err != nil {
 			t.Fatalf("print %d: %v", i+1, err)
 		}
 	}
@@ -121,7 +129,7 @@ func TestPrintPrinterStopsReading(t *testing.T) {
 	p := newTestPrinter(openOnce(ourSide))
 
 	start := time.Now()
-	err := p.Print(testJob)
+	err := p.Print(testImage)
 	if !errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Fatalf("error = %v, want a timeout", err)
 	}
@@ -150,7 +158,7 @@ func TestPrintJobTimeout(t *testing.T) {
 	p.jobTimeout = 200 * time.Millisecond
 
 	start := time.Now()
-	err := p.Print(make([]byte, 20*4096)) // 20 chunks: about 1 s at this speed
+	err := p.Print(whiteImage(maxWidth, maxHeight)) // about 290 KB, 70 chunks: 3.5 s at this speed
 	if !errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Fatalf("error = %v, want a timeout", err)
 	}
@@ -170,14 +178,14 @@ func TestPrintReconnectsAfterError(t *testing.T) {
 		return c, nil
 	})
 
-	if err := p.Print(testJob); err != nil {
+	if err := p.Print(testImage); err != nil {
 		t.Fatalf("first print: %v", err)
 	}
 	first.conn.Close() // the printer is unplugged
-	if err := p.Print(testJob); err == nil {
+	if err := p.Print(testImage); err == nil {
 		t.Fatal("print to an unplugged printer: no error")
 	}
-	if err := p.Print(testJob); err != nil { // plugged back in
+	if err := p.Print(testImage); err != nil { // plugged back in
 		t.Fatalf("print after reconnecting: %v", err)
 	}
 	p.Close()
@@ -220,7 +228,7 @@ func TestStatusAfterPrint(t *testing.T) {
 	p := newTestPrinter(openOnce(c))
 	defer p.Close()
 
-	if err := p.Print(testJob); err != nil {
+	if err := p.Print(testImage); err != nil {
 		t.Fatalf("print: %v", err)
 	}
 	if got, want := p.Status(), (Status{problemCoverOpen, false}); got != want {
