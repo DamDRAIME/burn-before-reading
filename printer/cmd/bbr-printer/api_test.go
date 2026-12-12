@@ -19,7 +19,7 @@ func newTestAPI(t *testing.T, timeout time.Duration, handler http.HandlerFunc) *
 	t.Helper()
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
-	return newAPI(srv.URL, testToken, timeout)
+	return newAPI(APIConfig{BaseURL: srv.URL, Token: testToken, Timeout: timeout})
 }
 
 // checkRequest fails the test if r isn't the expected method and path, or lacks the token.
@@ -232,7 +232,7 @@ func TestTimeout(t *testing.T) {
 func TestServerUnreachable(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	srv.Close() // nothing listens at this address any more
-	api := newAPI(srv.URL, testToken, time.Second)
+	api := newAPI(APIConfig{BaseURL: srv.URL, Token: testToken, Timeout: time.Second})
 
 	err := api.Heartbeat("")
 	if err == nil {
