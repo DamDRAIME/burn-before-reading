@@ -14,7 +14,7 @@ No port is published. The site can be reached through the tunnel only. That's wh
 
 ## Requirements
 
-- A machine with Docker and the Compose plugin, and about 4 GB of RAM. A small VPS works, and so does a PC at home, since the tunnel needs no port forwarding.
+- A machine with Docker and the Compose plugin, and about 4 GB of RAM. A small VPS works, and so does a PC at home, since the tunnel needs no port forwarding. For a Raspberry Pi at home, follow [DEPLOY-PI.md](DEPLOY-PI.md), which also covers recovering from outages and off-site backups.
 - A domain on Cloudflare.
 - The moderation model, which isn't in git: a Q8_0 GGUF of Qwen3Guard-Gen 0.6B (about 800 MB).
 
