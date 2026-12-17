@@ -1,4 +1,6 @@
-.env
-printer/config.toml
 .pytest_cache/
 __pycache__/
+
+.env
+printer/config.toml
+server/migrations/seed.production.sql
