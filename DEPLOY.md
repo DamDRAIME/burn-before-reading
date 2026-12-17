@@ -93,9 +93,17 @@ curl localhost:8080/health
 
 ## 7. Create the first admin
 
-There's no API route to create the first admin yet, and no bootstrap script. The first account has to be created in the database: a user with `is_admin = true`, linked to at least one printer, with an invite to claim from the website. See [Admins](server/README.md#admins) in the server README.
+There's no API route to create the first admin yet. The first account has to be created in the database: a user with `is_admin = true`, linked to at least one printer, with an invite to claim from the website. See [Admins](server/README.md#admins) in the server README.
 
-To open a Postgres shell:
+**If you have a production seed**, such as [server/migrations/seed.production.sql](server/migrations/seed.production.sql), it can create the first admin and the first printer for you. The one in the repository only works for whoever holds its tokens, because it contains their hashes and not the tokens themselves. To make your own, replace the names, the printer's settings and both hashes: a token is `bbr_printer_` or `bbr_invite_` followed by a long random string, and its hash is `printf %s '<token>' | sha256sum`. Load the seed once, on an empty database, after `migrate` has run:
+
+```sh
+docker compose -f docker-compose.prod.yml exec -T db sh -c 'psql -U "$POSTGRES_USER" "$POSTGRES_DB"' < server/migrations/seed.production.sql
+```
+
+It changes nothing if the database already has a user or a printer. Then open `https://<your domain>/join#<invite token>` within 2 days to sign in as the admin. The printer already exists, so in step 8, skip the creation and use the printer token that matches the seed.
+
+**Otherwise**, open a Postgres shell and create the rows by hand:
 
 ```sh
 docker compose -f docker-compose.prod.yml exec db sh -c 'psql -U "$POSTGRES_USER" "$POSTGRES_DB"'

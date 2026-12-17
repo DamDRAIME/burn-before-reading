@@ -17,7 +17,7 @@ The Cloudflare Tunnel connects out from the Pi, so **no port is opened on your r
 
 ## 2. Install the OS on the SSD
 
-The Pi boots from the SSD, so no SD card is needed.
+The Pi boots from the SSD, so no SD card is needed. If you can't connect the SSD to your computer, or you already installed the OS on an SD card, see [Going through an SD card](#going-through-an-sd-card).
 
 1. Connect the SSD to your computer and open [Raspberry Pi Imager](https://www.raspberrypi.com/software/).
 2. Choose **Raspberry Pi 5**, then **Raspberry Pi OS Lite (64-bit)** (no desktop needed), then the SSD as storage.
@@ -60,6 +60,54 @@ Or on the Pi;
 ```sh
 sudo sshd -T | grep -i passwordauthentication    # should print: passwordauthentication no
 ```
+
+### Going through an SD card
+
+Install the OS on an SD card as above, with the card as storage in Imager, and boot the Pi from it. Then clone the card to the SSD from the Pi itself. The clone includes everything already set up: your user, the SSH keys, the hostname, and Docker if it's installed.
+
+1. Power the Pi off, connect the SSD, power on with the SD card still in, and find the SSD's name:
+
+   ```sh
+   lsblk -o NAME,SIZE,MODEL,MOUNTPOINTS    # mmcblk0 is the SD card; the SSD is sda (USB) or nvme0n1 (NVMe)
+   ```
+
+2. Clone the card with [rpi-clone](https://github.com/geerlingguy/rpi-clone), which also makes the copy boot from its new disk. **This erases the SSD.**
+
+   ```sh
+   sudo apt install -y git rsync
+   git clone https://github.com/geerlingguy/rpi-clone.git
+   sudo cp rpi-clone/rpi-clone rpi-clone/rpi-clone-setup /usr/local/sbin/
+   sudo systemctl stop docker.socket docker containerd    # only if Docker is already installed
+   sudo rpi-clone nvme0n1                                 # or sda
+   ```
+
+   Check the destination disk before answering `yes`. The filesystem label is optional. When it says `Hit enter when ready to unmount`, the copy is done: press Enter.
+
+3. Run `sudo poweroff`, unplug the power, **remove the SD card** (by default, the Pi tries it first), and power on again.
+
+4. Reconnect and check that the system runs from the SSD:
+
+   ```sh
+   findmnt /    # SOURCE should be /dev/nvme0n1p2 or /dev/sda2, not /dev/mmcblk0p2
+   ```
+
+Keep the SD card for a few days: to go back to it, put it in with the power unplugged.
+
+**If `bbr-rpi5.local` can't be found** after the switch, the Pi may still have booted. Try its IP address, which normally stays the same: boot from the SD card, note the output of `hostname -I`, then remove the card and use that address instead.
+
+**If an NVMe SSD gives I/O errors, shows a size of `0B` or disappears from `lsblk`**, fix that before cloning:
+
+- Remove `pciex1_gen=3` from `/boot/firmware/config.txt` if it's there.
+- Turn off NVMe power saving, which some drives don't handle well. `cmdline.txt` must stay on a single line:
+
+  ```sh
+  sudo cp /boot/firmware/cmdline.txt /boot/firmware/cmdline.txt.bak
+  sudo sed -i '1 s/$/ nvme_core.default_ps_max_latency_us=0 pcie_aspm=off/' /boot/firmware/cmdline.txt
+  ```
+
+- Power off, unplug the Pi, and reseat the ribbon cable and the SSD.
+
+Then power on and check that `sudo dmesg | grep -iE 'nvme|I/O error'` shows no errors, timeouts or resets, and check again after the clone. If they continue, replace the cable or the SSD: don't put the database on a drive that disconnects.
 
 ## 3. Prepare the system
 
