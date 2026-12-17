@@ -19,4 +19,4 @@ max_backoff = "1m"          # longest wait between retries
 [printer]
 device = "/dev/usb/lp0"
 cut = true      # cut the paper after each message
-feed_lines = 3  # blank lines after each message, so it clears the tear bar
+feed_lines = 5  # blank lines after each message, so it clears the tear bar
