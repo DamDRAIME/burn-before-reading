@@ -1,0 +1,4 @@
+- [ ] Dormant accounts (no printer left) accumulate: an admin route to delete accounts, and an admin view of join tokens across printers
+- [ ] Renaming accounts: must run the per-printer name check on all of the user's printers
+- [ ] Image messages: allow uploading an image as part of a message
+- [ ] Remote printer updates: the printer sends its current version in the heartbeat; if outdated, the backend replies with a download link for the new `bbr-printer` and its checksum
